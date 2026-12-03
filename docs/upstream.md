@@ -1,0 +1,44 @@
+# This fork and upstream
+
+This repository is a personal fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand), branched at
+upstream commit **`bea8d8b`** (2026-12-03, version 0.1.0 plus fixes). It keeps upstream's MIT license and Microsoft's
+copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
+[arXiv 2612.02442](https://arxiv.org/abs/2612.02442).
+
+## What this fork removed, and why
+
+| Removed | Why |
+|---|---|
+| Browser interface (`freehand web`: `server.py`, `control.py`, `daemon.py`, `web/`) | terminal-only fork |
+| Workbench (`workbench*.py`, `gitflow.py`, `terminals.py`, `terminal_child.py`) | files/Git/terminal panels of the browser UI |
+| Next-question suggestions (`suggestions.py`, `next_question` setting) | browser-only feature |
+| Electron desktop app (`desktop/`) and its release workflow | terminal-only fork |
+| Model icons (`modelicons.py`, `model-icons.json`) | only the browser drew them |
+| Connection-profile web API in `connections.py` | only `switch_provider` (behind `freehand login`) is used |
+| "No project" workspaces and worktree records in `session.create` | only the browser created them |
+| Translated READMEs, code of conduct, support/security policies, issue/PR templates | Microsoft project boilerplate |
+| PyPI release and nightly live-provider workflows, `docs/releasing.md`, `install.sh` | publish/install upstream's package |
+
+`freehand update` no longer reinstalls from upstream's GitHub URL (that would replace the fork with upstream). Install
+the fork from its checkout with `uv tool install -e .`; `freehand update` then says to `git pull`.
+
+Everything else is upstream's code, changed only where a removal or the points above needed it (`git log bea8d8b..`
+lists every change).
+
+## Bringing in fixes from upstream
+
+The agent loop and providers (`src/freehand/runtime/`) are where upstream fixes matter most, and they are almost
+untouched here, so they usually apply cleanly:
+
+```bash
+git remote add upstream https://github.com/microsoft/FreeHand.git   # once
+git fetch upstream
+git log --oneline bea8d8b..upstream/main -- src/freehand/runtime src/freehand/session.py src/freehand/ui.py
+git cherry-pick <commit>          # one fix at a time; skip anything under web/, desktop/, server.py, control.py
+uv run pyflakes src tests && uv run pytest -q
+```
+
+Avoid merging `upstream/main` wholesale: it would bring the removed browser and desktop code back. After picking
+fixes, record the newest upstream commit you reviewed here so the next look starts from it.
+
+Last upstream commit reviewed: `bea8d8b`.

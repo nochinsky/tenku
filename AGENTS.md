@@ -1,14 +1,15 @@
 # Rules for coding agents in this repository
 
 Freehand itself loads this file into the first message of a session started here. Other agents that read `AGENTS.md`
-do the same.
+do the same. This repository is a personal, terminal-only fork of microsoft/FreeHand ([docs/upstream.md](docs/upstream.md)).
+How the code fits together, and where to change what, is in [docs/architecture.md](docs/architecture.md): read it first.
 
 ## Commands
 
 ```bash
 uv sync --extra dev            # set up
 uv run pyflakes src tests      # lint; must print nothing
-uv run pytest -q               # all tests, offline, about one minute
+uv run pytest -q               # all tests, offline, about 2.5 minutes
 uv run pytest -q tests/test_runtime.py -k <name>   # one test
 ```
 
@@ -18,8 +19,8 @@ uv run pytest -q tests/test_runtime.py -k <name>   # one test
   because it is copied into benchmark containers. Do not add a dependency or 3.10+ syntax here
   (`from __future__ import annotations` is what makes the type hints work).
 - `src/freehand/`: the command line and the interactive interface (prompt_toolkit, rich), Python 3.10+.
-- Freehand is terminal-only: the browser interface (`freehand web`) and the Electron desktop app were removed. Do not
-  add a GUI or an HTTP server for people to use.
+- There is no browser or desktop interface: they were removed in this fork. Anything for people is in the terminal.
+- `src/freehand/integrations/harbor.py`: runs the runtime inside benchmark containers ([docs/benchmarks.md](docs/benchmarks.md)).
 - `src/freehand/mcp.py`: the MCP client behind `freehand mcp`. Servers are reached from bash; they are never turned
   into tools of the model.
 - `src/freehand/prompt.md`: the system prompt.
@@ -27,6 +28,9 @@ uv run pytest -q tests/test_runtime.py -k <name>   # one test
   interactive interface in a pseudo-terminal.
 
 ## Rules
+
+The design rule is **minimal for the model, complete for the human**: changes that serve the person at the keyboard
+(display, sessions, undo, export, providers) are welcome; changes that decide for the model are not.
 
 - What the model sees (`prompt.md`, the tool descriptions in `tool_specs`, the status line, harness notes, the
   first message's context block in `session.context_block`) is not changed as part of another task. Ask first.

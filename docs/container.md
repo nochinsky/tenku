@@ -13,7 +13,8 @@ the model writes into the folder is there when you open it on your machine (revi
 
 ## The image
 
-Save this as `Dockerfile` in an empty folder:
+Save this as `Dockerfile` at the root of your checkout of this fork (and add a `.dockerignore` with `.git` and
+`.venv`, so the build does not copy them):
 
 ```dockerfile
 FROM python:3.12-slim
@@ -22,9 +23,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-# Built from the source on GitHub; --build-arg FREEHAND_SPEC=<path or URL> picks another
-ARG FREEHAND_SPEC=git+https://github.com/microsoft/FreeHand
-RUN pip install --no-cache-dir "$FREEHAND_SPEC"
+# Built from this checkout (the build context), so the container runs the fork, not upstream
+COPY . /src
+RUN pip install --no-cache-dir /src
 
 # Freehand's own home (sign-in, sessions, settings) lives in a volume, not in your home directory.
 ENV FREEHAND_HOME=/freehand-home
@@ -37,7 +38,7 @@ Add what your projects need to build and test (`nodejs`, `build-essential`, ...)
 the model does not have to install it on every run.
 
 ```bash
-docker build -t freehand .
+cd ~/Projects/freehand && docker build -t freehand .
 ```
 
 ## Signing in
