@@ -20,7 +20,7 @@ def test_the_model_sees_the_window_in_its_status_line(tmp_path):
     assert "context 1,000 / 500,000 tokens" in status
 
 
-def test_benchmark_sessions_without_a_window_keep_the_old_status_line(tmp_path):
+def test_sessions_without_a_window_keep_the_old_status_line(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="true")], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)

@@ -18,6 +18,10 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | "No project" workspaces and worktree records in `session.create` | only the browser created them |
 | Translated READMEs, code of conduct, support/security policies, issue/PR templates | Microsoft project boilerplate |
 | PyPI release and nightly live-provider workflows, `docs/releasing.md`, `install.sh` | publish/install upstream's package |
+| Harbor benchmark adapter (`integrations/`), container mode (`runtime/run.sh`), `docs/benchmarks.md`, the Python 3.9 / stdlib-only rule for `runtime/` | not benchmarking; Python 3.14+ and libraries allowed |
+| Opt-in context compaction (`runtime/compaction.py`) | the model manages its own context |
+| Progress updates (`runtime/progress.py`) and the bash `description` field | extra instructions for the model; descriptions only served the browser |
+| Automatic session titles, global `~/.tenku/AGENTS.md` and `~/.tenku/skills/`, `/review` | hidden model call; instructions and skills are per project |
 
 The fork was also renamed: `freehand` → `tenku` everywhere (package `src/tenku/`, command, `~/.tenku`, `TENKU_*`
 variables). An upstream fix's paths say `src/freehand/...`; `git cherry-pick` usually follows the rename, and when it

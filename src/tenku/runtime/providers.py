@@ -37,12 +37,8 @@ import uuid
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Iterator
 
-try:                                   # imported as tenku.runtime.providers
-    from . import auth as _auth
-    from .calltrace import mark_cache_points
-except ImportError:                    # run as a script (container mode)
-    import auth as _auth  # noqa: E402
-    from calltrace import mark_cache_points  # noqa: E402
+from . import auth as _auth
+from .calltrace import mark_cache_points
 
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
@@ -460,10 +456,7 @@ class Responses:
 
 
 def _wsclient() -> Any:
-    try:
-        from . import wsclient
-    except ImportError:                  # the runtime run as a script: its own directory holds the siblings
-        import wsclient  # type: ignore[no-redef]
+    from . import wsclient
     return wsclient
 
 

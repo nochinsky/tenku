@@ -1,1 +1,1 @@
-"""Stdlib-only agent runtime. agent.py also runs as a script inside task containers (see run.sh)."""
+"""The agent itself: the loop (agent.py), the model APIs (providers.py), sign-in (auth.py) and the call trace."""

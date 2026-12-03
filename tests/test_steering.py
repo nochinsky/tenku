@@ -73,7 +73,7 @@ def test_steering_is_on_by_default_only_for_gpt_6_at_openai_and_an_interface(tmp
     agent = load_runtime(h).Agent(h)
     agent.start()
     r = providers.Responses()
-    assert not r.steerable(agent)                                   # headless and benchmark runs: plain HTTP
+    assert not r.steerable(agent)                                   # headless runs: plain HTTP
     agent.steerable = True
     assert r.steerable(agent)
     agent.cfg["model"] = "gpt-5.6"

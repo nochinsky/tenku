@@ -19,7 +19,7 @@ from tenku.runtime import auth, providers
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "tenku"                 # the distribution name; the command and the package are called tenku
-CHECK_MODEL = "gpt-6.1-sol"          # live checks use this model by default, not the benchmark model (gpt-6-astra)
+CHECK_MODEL = "gpt-6.1-sol"          # live checks use this small model by default
 # `tenku login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
     "openai": ("OpenAI", providers.RESPONSES, "OPENAI_API_KEY"),

@@ -15,12 +15,10 @@ uv run pytest -q tests/test_runtime.py -k <name>   # one test
 
 ## Layout
 
-- `src/tenku/runtime/`: the agent loop and providers. Standard library only, and it must import on Python 3.9,
-  because it is copied into benchmark containers. Do not add a dependency or 3.10+ syntax here
-  (`from __future__ import annotations` is what makes the type hints work).
-- `src/tenku/`: the command line and the interactive interface (prompt_toolkit, rich), Python 3.10+.
+- Python 3.14+ everywhere. Dependencies are fine where they make the code simpler; add them to `pyproject.toml`.
+- `src/tenku/runtime/`: the agent loop, the model APIs, sign-in and the call trace.
+- `src/tenku/`: the command line and the interactive interface (prompt_toolkit, rich).
 - There is no browser or desktop interface: they were removed in this fork. Anything for people is in the terminal.
-- `src/tenku/integrations/harbor.py`: runs the runtime inside benchmark containers ([docs/benchmarks.md](docs/benchmarks.md)).
 - `src/tenku/mcp.py`: the MCP client behind `tenku mcp`. Servers are reached from bash; they are never turned
   into tools of the model.
 - `src/tenku/prompt.md`: the system prompt.

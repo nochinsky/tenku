@@ -188,7 +188,6 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
             "c = json.loads(p.read_text())",
             "c.update(model='replacement-model', reasoning_effort='low', max_turns=1, api_base='http://127.0.0.1:1')",
             "p.write_text(json.dumps(c))",
-            "with (h / 'src' / 'agent.py').open('a') as f: f.write('\\ndef broken(:\\n')",
             "PY",
         ])
         return [call("bash", 3, command=command)]
@@ -228,7 +227,6 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
     assert m["restarts"] == m["crashes"] == m["prompt_reloads"] == m["config_reloads"] == 0
     assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
     assert (h / "log" / "outputs" / "t002_c1.txt").read_text().count("dispensable-stage-two-detail") >= 1
-    assert "def broken(:" in (h / "src" / "agent.py").read_text()
 
 
 def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
@@ -292,30 +290,6 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path):
 
 
 # ---- runner and failure handling ------------------------------------------------------------------------------------- #
-@pytest.mark.parametrize("exit_code", [1, 75])
-def test_runner_propagates_failure_without_restart(tmp_path, exit_code):
-    h = make_session(tmp_path, "http://127.0.0.1:1")
-    (h / "src" / "agent.py").write_text(
-        "from pathlib import Path\n"
-        "with Path('invocations').open('a') as f: f.write('started\\n')\n"
-        f"raise SystemExit({exit_code})\n"
-    )
-    result = run_runner(h, timeout=10)
-    assert result.returncode == exit_code
-    assert (h / "invocations").read_text() == "started\n"
-
-
-def test_unhandled_runtime_error_is_recorded_as_stopped(tmp_path):
-    h = make_session(tmp_path, "http://127.0.0.1:1")
-    config = json.loads((h / "config.json").read_text())
-    config["max_turns"] = {"invalid": "type"}
-    (h / "config.json").write_text(json.dumps(config))
-    result = run_runner(h, timeout=10)
-    assert result.returncode == 1
-    assert meta(h)["status"] == "error" and meta(h)["crashes"] == 1
-    assert "TypeError" in (h / ".state" / "last_error.txt").read_text()
-
-
 # ---- tools ----------------------------------------------------------------------------------------------------------- #
 IMAGE_INTO_TRANSCRIPT = "\n".join([
     "python3 - <<'PY'",
@@ -485,14 +459,6 @@ def test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run(tmp_pat
     assert any("rejected your edited transcript" in c.get("text", "")
                for i in items if isinstance(i.get("content"), list) for c in i["content"])
     assert meta(h)["status"] == "done"
-
-
-# ---- Harbor adapter --------------------------------------------------------------------------------------------------- #
-def test_harbor_adapter_points_at_the_packaged_runtime():
-    pytest.importorskip("harbor")
-    from tenku.integrations import harbor as adapter
-    assert (adapter.RUNTIME / "agent.py").is_file() and adapter.PROMPT.is_file()
-    assert adapter.TenkuAgent.name() == "tenku"
 
 
 def test_the_context_estimate_after_an_edit_counts_images_not_their_bytes(tmp_path):

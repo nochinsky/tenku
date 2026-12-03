@@ -1,5 +1,4 @@
-"""A WebSocket client for the Responses API's WebSocket mode, standard library only (the runtime runs on Python 3.9
-with no packages). Text frames of JSON in both directions; enough of RFC 6455 for that: the handshake, masked client
+"""A WebSocket client for the Responses API's WebSocket mode. Text frames of JSON in both directions; enough of RFC 6455 for that: the handshake, masked client
 frames, fragmented server messages, ping and close."""
 from __future__ import annotations
 

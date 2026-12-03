@@ -1,4 +1,4 @@
-"""Test helpers: a scripted Responses API and a session directory laid out the way container mode uses it."""
+"""Test helpers: a scripted Responses API and a session directory for headless runs."""
 from __future__ import annotations
 
 import base64
@@ -22,9 +22,11 @@ TEST_PRICING = {"input": 1e-5, "cached_input": 1e-6, "output": 5e-5}
 
 def load_runtime(session: Path):
     os.environ["TENKU_SESSION"] = str(session)
-    spec = importlib.util.spec_from_file_location("tenku_runtime_under_test", RUNTIME / "agent.py")
+    importlib.import_module("tenku.runtime")      # the parent package of the fresh copy below
+    name = "tenku.runtime._agent_under_test"      # a fresh agent module per test; its siblings are shared
+    spec = importlib.util.spec_from_file_location(name, RUNTIME / "agent.py")
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["tenku_runtime_under_test"] = mod
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -156,11 +158,11 @@ def say(text):
 
 
 def make_session(tmp_path: Path, url: str, **config) -> Path:
-    """A session dir as container mode lays it out: src/ (the runtime), prompt.md, task.md, config.json."""
+    """A headless session dir: prompt.md, task.md, config.json."""
     h = tmp_path / "session"
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(RUNTIME, h / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    h.mkdir(parents=True)
     shutil.copyfile(PROMPT, h / "prompt.md")
     (h / "task.md").write_text("Create hello.txt containing hello.\n")
     cfg = {"api_base": url, "model": "fake", "workdir": str(work), "bash_timeout_s": 20,
@@ -170,9 +172,13 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
     return h
 
 
+RUN = "import sys; from pathlib import Path; from tenku.runtime.agent import Agent; sys.exit(Agent(Path(sys.argv[1])).run())"
+
+
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(h / "src" / "run.sh")], env={**os.environ, "TENKU_SESSION": str(h)},
-                          capture_output=True, text=True, timeout=timeout)
+    """A headless run of the session in a process of its own."""
+    return subprocess.run([sys.executable, "-c", RUN, str(h)], cwd=h, capture_output=True, text=True, timeout=timeout,
+                          env={**os.environ, "TENKU_SESSION": str(h), "PYTHONPATH": str(PKG.parent)})
 
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Tenku runtime: one ReAct loop; the model decides everything else, including what stays in its context.
 
 A run lives in a session directory, $TENKU_SESSION (default /tenku). Only transcript edits are adopted at run
@@ -9,14 +8,11 @@ time:
   task.md           the task statement (first user message)
   transcript.json   the input items sent to the model, rewritten after every turn; an edited file replaces the in-memory
                     transcript before the next call (reverted, with the error shown, if the API rejects it)
-  src/              this code when the runtime is copied into a container; edits are not reloaded
   log/              journal.jsonl (every call/tool/note), harness.log, outputs/ (full tool outputs), result.md
 
 The call trace (every request as sent, every outcome, every context edit: calltrace.py) is kept outside this tree, in
 calltrace.trace_dir(root), where the model does not look for the context it removed.
   .state/           meta.json (counters, hashes), transcript.last_good.json, last_error.txt
-
-Standard library only, Python 3.9+: the runtime is copied into task containers that only have a system python3.
 """
 from __future__ import annotations
 
@@ -38,7 +34,6 @@ import subprocess
 import sys
 import threading
 import time
-import traceback
 import urllib.error
 import urllib.request
 import uuid
@@ -50,17 +45,10 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-try:                                   # imported as tenku.runtime.agent
-    from . import auth as _auth
-    from . import providers as _providers
-    from . import shellenv as _shellenv
-    from . import calltrace as _trace
-except ImportError:                    # run as a script (container mode): its own directory holds the siblings
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import auth as _auth  # noqa: E402
-    import providers as _providers  # noqa: E402
-    import shellenv as _shellenv  # noqa: E402
-    import calltrace as _trace  # noqa: E402
+from . import auth as _auth
+from . import calltrace as _trace
+from . import providers as _providers
+from . import shellenv as _shellenv
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -90,8 +78,7 @@ def _per_million(inp: float, cached: float, write: float, out: float) -> dict[st
 # USD per token, the prices the model sees in its status line; unknown models show no cost rather than a wrong one.
 # Official standard rates (developers.openai.com/api/docs/pricing, read 2026-10-11): input, cached input, cache write,
 # output. A request with more than LONG_CONTEXT_ABOVE input tokens is billed entirely at its "long" rates.
-# Benchmark runs pin flat gpt-6-astra rates instead (integrations/harbor.py). Prices change: pricing_per_token
-# in a session's config.json overrides this table.
+# Prices change: pricing_per_token in a session's config.json overrides this table.
 LONG_CONTEXT_ABOVE = 272_000
 PRICING: dict[str, dict[str, Any]] = {
     "gpt-6.2-astra": {**_per_million(8, 0.40, 10, 40), "long": _per_million(16, 0.80, 20, 60)},
@@ -1629,28 +1616,3 @@ class Agent:
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if not calls and resp.get("status") != "incomplete":
                 return ("replied" if interactive else "done"), reply
-
-
-def main() -> int:
-    agent = Agent()
-    try:
-        return agent.run()
-    except SystemExit:
-        raise
-    except BaseException:  # noqa: BLE001
-        tb = traceback.format_exc()
-        agent.log("crash:\n" + tb)
-        agent.meta["status"] = "error"
-        agent.meta["crashes"] += 1
-        agent.meta["finish_summary"] = "harness process crashed; see .state/last_error.txt"
-        try:
-            agent.save_transcript(good=False)
-            agent.save_meta()
-        except Exception:  # noqa: BLE001
-            pass
-        (agent.state_dir / "last_error.txt").write_text(tb, encoding="utf-8")
-        return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

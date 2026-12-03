@@ -10,6 +10,7 @@ This is Tenku, a personal fork of microsoft/FreeHand, branched at upstream commi
 Entries below this section's "Changed" and "Removed" lists are upstream's, under its old name.
 
 ### Changed
+- Python 3.14 or later is required (was 3.10).
 - Renamed Freehand to Tenku: the command (`tenku`), the Python package and distribution (`tenku`), the home folder
   (`~/.tenku`), the environment variables (`TENKU_HOME`, `TENKU_SESSION`, ...) and the Harbor adapter
   (`tenku.integrations.harbor:TenkuAgent`).
@@ -17,6 +18,9 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
   with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
+- Benchmark tooling: the Harbor adapter (`tenku.integrations.harbor`), container mode (`runtime/run.sh` and
+  running `agent.py` as a script) and `docs/benchmarks.md`. The runtime no longer has to be stdlib-only or run
+  on Python 3.9.
 - Opt-in context compaction (`runtime/compaction.py` and the `compaction` setting): the model manages its own
   context by editing its transcript, and nothing summarizes it automatically. A full context ends the turn with
   `context_full`; `/context`, `/new` or a model with a larger window go on from there.

@@ -13,8 +13,8 @@ small on purpose. The paper ([arXiv 2612.02442](https://arxiv.org/abs/2612.02442
 
 **Design rule:** minimal for the model, complete for the human. Anything that decides for the model (plan mode,
 todo tools, sub-agents, automatic compaction, approval prompts) is out of scope by default. Anything the model sees
-(`prompt.md`, `tool_specs`, the status line, `[harness]` notes, `session.context_block`) changes benchmark behaviour:
-change it deliberately, and measure (see [benchmarks.md](benchmarks.md)).
+(`prompt.md`, `tool_specs`, the status line, `[harness]` notes, `session.context_block`) changes how the model
+works: change it deliberately.
 
 ## Layers
 
@@ -32,19 +32,19 @@ cli.py ──────────── argument parsing, subcommands (login
   ├─ export.py ──── history from the journal → resume replay, HTML/Markdown export
   ├─ hooks.py, usercommands.py, mcp.py, connections.py, stats.py
   │
-  └─ runtime/ ───── the agent itself (standard library only, Python 3.9+)
+  └─ runtime/ ───── the agent itself
        agent.py       Agent: the loop, tool execution, transcript adoption, retries, accounting
        providers.py   Responses / Chat / Anthropic: transcript format + HTTP/SSE per API
        auth.py        ChatGPT sign-in (OAuth) and stored API keys (~/.tenku/auth.json)
        wsclient.py    WebSocket mode of the Responses API (mid-turn steering)
        calltrace.py   lossless record of every request/response, outside the model's reach
        shellenv.py    which environment variables bash commands get
-       run.sh         entry point when the runtime is copied into a container
 ```
 
-**Why `runtime/` is stdlib-only:** for benchmarks the runtime directory is copied into task containers that may
-only have a system `python3` (see `integrations/harbor.py` and `run.sh`). Keep it importable on Python 3.9 with no
-packages (CI's `runtime-python39` job checks this), or drop the rule together with the Harbor adapter.
+**Python 3.14+, dependencies allowed.** Upstream kept `runtime/` stdlib-only and Python 3.9-compatible so it could
+be copied into benchmark containers; this fork dropped the benchmark tooling and that rule. Much of the networking
+code (HTTP, server-sent events, the WebSocket client) is still hand-written from those days and could move to
+libraries.
 
 ## A session on disk
 
@@ -110,7 +110,7 @@ steers (`Agent.queue_message`, `steered`).
 | add a setting | `DEFAULT_CONFIG` and its `"_doc"` entry (runtime/agent.py); `USER_SETTINGS` (session.py) if it may be set globally | `docs/config.md` |
 | add a provider / API | a class in `runtime/providers.py` implementing the interface, registered in `PROVIDERS` | fake server in `tests/fake_providers.py`, `test_provider_conformance.py` |
 | add a service preset | `SERVICES` in `session.py` | `docs/config.md` |
-| change what the model sees | `prompt.md`, `tool_specs`, `status_line`, `session.context_block` | deliberate; re-run benchmarks |
+| change what the model sees | `prompt.md`, `tool_specs`, `status_line`, `session.context_block` | deliberate |
 | react to events without touching the model | a hook (`hooks.py`) or an observer event (`Agent.observe`) | `docs/config.md` hooks section |
 | change the look | `style.py` (palettes), `ui.Renderer`, `tui.InputArea`, `meter.py` | `test_terminal.py`, `test_tui*.py` |
 
@@ -125,7 +125,21 @@ interactive UI in a pseudo-terminal. Every change in behaviour comes with a test
 
 - `/undo` restores every file changed since your last message. `Snapshots.finish()` can record where a turn ended so
   that only files the model touched are restored (`safe_changes`), but only the removed browser UI called it; wiring
-  it into `ui.Interactive` after each turn would make terminal undo safer when you edit files during a turn.
-- `ui.GATEWAY_DOC` still links to upstream's copy of `docs/gateway.md`.
-- The large files (`ui.py`, `runtime/agent.py`, `tui.py`, `runtime/providers.py`) are worth splitting only when a
-  feature needs it; their tests make that safe.
+  it into `ui.Interactive` after each turn would make terminal undo safer when you edit files during a turn. The
+  owner has their own ideas for undo; discuss before changing it.
+
+## Open decisions (raised in review, not yet decided)
+
+1. **Hand-written networking → libraries.** HTTP and server-sent events in `runtime/providers.py`, the WebSocket
+   client `runtime/wsclient.py` and the MCP client in `mcp.py` were written stdlib-only for the old benchmark rule.
+   Libraries (for example httpx, or the official OpenAI SDK next to the Anthropic one) could replace much of it.
+2. **Gateway support** (`docs/gateway.md`, `gateway`/`gateway_route` in `session.py`): one proxy such as LiteLLM
+   serving several model families with one key. Remove if no gateway is used.
+3. **ChatGPT plan sign-in** (`runtime/auth.py`, OAuth): only needed with a ChatGPT subscription instead of API keys.
+4. **WebSocket mode** (`runtime/wsclient.py`): OpenAI only; lets a message steer the model mid-reply.
+5. **`tenku check`'s reasoning round trip** (`cli.reasoning_round_trip`): an OpenAI-specific live check.
+6. **Default model**: `gpt-6-astra` at high effort (`DEFAULT_CONFIG` in `runtime/agent.py`).
+7. **Command output limit**: `tool_output_max_chars` 40,000 per command (middle-truncated, full output saved).
+8. **Call trace retention**: every request is kept in full under `~/.tenku/trace/` until its session is deleted;
+   consider a retention period or an off switch.
+9. **Splitting the large files**: `ui.py` (~3,000 lines) first, e.g. one module per slash command.

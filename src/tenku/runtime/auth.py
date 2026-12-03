@@ -6,7 +6,7 @@ the user and workspace, which every later sign-in and refresh uses. The access t
 `api.openai.com/v1/responses` endpoint and draws on the user's ChatGPT plan usage.
 
 Credentials live in $TENKU_HOME/auth.json (default ~/.tenku), written atomically with mode 0600. Tokens are never
-logged or printed. Standard library only, Python 3.9+.
+logged or printed.
 """
 from __future__ import annotations
 

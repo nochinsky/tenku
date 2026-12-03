@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
+  <a href="pyproject.toml"><img alt="Python 3.14+" src="https://img.shields.io/badge/python-3.14+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
 </p>
 
@@ -23,7 +23,7 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 [Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Architecture](docs/architecture.md) ·
 [Usage](docs/usage.md) · [Configuration](docs/config.md) · [Gateways](docs/gateway.md) ·
-[Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
+[Security](docs/security.md) · [Changelog](CHANGELOG.md)
 
 > Alpha. **Tenku has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
 > container or VM for code you do not trust ([how](docs/container.md)), and read the
@@ -42,7 +42,7 @@ edit in the checkout is what the command runs:
 
 ```bash
 cd /path/to/tenku
-uv tool install --python 3.12 -e .
+uv tool install --python 3.14 -e .
 ```
 
 To work on Tenku itself, see [Development](#development).
@@ -119,8 +119,8 @@ With lower-tier models the order reverses. On Terminal-Bench 4 the first-party h
 28.9% vs. 23.8%). Freehand is built for frontier models; with a smaller model, that model's first-party harness may
 serve you better.
 
-The other baselines, ablations and analysis are in the paper; [docs/benchmarks.md](docs/benchmarks.md) shows how to
-run the benchmarks with Tenku.
+The other baselines, ablations and analysis are in the paper. These are Freehand's results; Tenku does not ship
+the benchmark tooling.
 
 ## Models and providers
 

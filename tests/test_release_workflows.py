@@ -13,15 +13,14 @@ def job(source, name):
     return match.group(1)
 
 
-def test_shared_checks_cover_supported_platforms_and_runtime():
+def test_shared_checks_cover_supported_platforms():
     source = (WORKFLOWS / "ci.yml").read_text()
     assert "  workflow_call:\n" in source
     tests = job(source, "test")
     assert "os: [ubuntu-latest, macos-latest]" in tests
-    assert 'python: ["3.10", "3.14"]' in tests
+    assert 'python: ["3.14"]' in tests
     for command in ("pyflakes src tests", "pytest -q", "uv build"):
         assert command in tests
-    assert "--python 3.9" in job(source, "runtime-python39")
     assert "continue-on-error" not in source
 
 
