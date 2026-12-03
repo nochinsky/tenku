@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from freehand import cli, mcp, session
+from tenku import cli, mcp, session
 
 STDIO_SERVER = r'''
 import json, os, sys
@@ -177,7 +177,7 @@ def test_a_session_is_told_the_servers_names_and_how_bash_reaches_them(tmp_path)
 
 def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path, monkeypatch):
     from fakes import FakeResponses, call, say
-    from freehand import cli
+    from tenku import cli
     work = tmp_path / "work"
     work.mkdir()
     command = session.own_command() + """ mcp call files echo '{"text": "from the model"}'"""

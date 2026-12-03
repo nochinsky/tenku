@@ -1,6 +1,6 @@
-"""Folder trust, and what Freehand promises without a sandbox: commands run with the person's own permissions, and a
+"""Folder trust, and what Tenku promises without a sandbox: commands run with the person's own permissions, and a
 folder nobody has said they trust neither adds its AGENTS.md and skills to the context nor runs code of its own when
-Freehand looks at it."""
+Tenku looks at it."""
 from __future__ import annotations
 
 import json
@@ -8,8 +8,8 @@ import json
 import pytest
 
 from fakes import FakeResponses, call, load_runtime, make_session, say, transcript
-from freehand import cli, session
-from freehand.runtime import agent as runtime
+from tenku import cli, session
+from tenku.runtime import agent as runtime
 
 
 def outputs(h):
@@ -69,7 +69,7 @@ def test_a_trust_entry_edited_by_hand_into_something_else_is_asked_again(tmp_pat
 
 
 def test_the_trust_question_says_there_is_no_sandbox_and_records_the_answer(tmp_path, monkeypatch):
-    from freehand import tui
+    from tenku import tui
     (tmp_path / "sub").mkdir()
     asked = []
     monkeypatch.setattr(tui, "select", lambda title, rows, **kw: asked.append((title, rows, kw.get("subtitle"))) or 1)

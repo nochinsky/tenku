@@ -14,8 +14,8 @@ from typing import Any, Iterable
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
-from freehand.runtime.agent import image_part, truncate_middle
-from freehand.session import GIT
+from tenku.runtime.agent import image_part, truncate_middle
+from tenku.session import GIT
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build",
              ".tox", ".next", "target"}

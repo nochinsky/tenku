@@ -1,4 +1,4 @@
-"""Token use over a period: Freehand sessions, and for comparison Codex and Claude Code from their local logs.
+"""Token use over a period: Tenku sessions, and for comparison Codex and Claude Code from their local logs.
 
 Codex: ~/.codex/sessions/**/rollout-*.jsonl, the last `token_count` event of each rollout (cumulative usage; input
 includes cached). Claude Code: ~/.claude/projects/*/*.jsonl, assistant entries' `message.usage`, deduplicated by
@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from freehand import session
-from freehand.runtime.agent import PRICING, base_model, cached_pricing
+from tenku import session
+from tenku.runtime.agent import PRICING, base_model, cached_pricing
 
 
 @dataclass
@@ -66,7 +66,7 @@ def _lines(path: Path) -> Iterable[dict[str, Any]]:
         return
 
 
-def freehand(since: float, by: dict[str, Totals]) -> None:
+def tenku(since: float, by: dict[str, Totals]) -> None:
     for s in session.all_sessions():
         if s["updated"] < since:
             continue
@@ -76,7 +76,7 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
         except (OSError, ValueError):
             model = None
         cost = float(m.get("cost_usd") or 0) if m.get("cost_known", True) else None
-        by.setdefault(f"Freehand|{model}", Totals()).add(
+        by.setdefault(f"Tenku|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
             int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost)
 
@@ -125,7 +125,7 @@ def claude_code(since: float, by: dict[str, Totals], root: Path | None = None) -
 def collect(days: float) -> dict[str, Totals]:
     since = time.time() - days * 86400
     by: dict[str, Totals] = {}
-    freehand(since, by)
+    tenku(since, by)
     codex(since, by)
     claude_code(since, by)
     return by

@@ -1,6 +1,6 @@
-"""Harbor adapter: the whole Freehand runtime runs inside the task container.
+"""Harbor adapter: the whole Tenku runtime runs inside the task container.
 
-    harbor run -p tasks/<task> -a freehand.integrations.harbor:FreehandAgent -m gpt-6-astra \
+    harbor run -p tasks/<task> -a tenku.integrations.harbor:TenkuAgent -m gpt-6-astra \
         --ak reasoning_effort=high --ak api_base=http://<proxy>/v1
 
 api_base includes the API version (".../v1"); a tagged proxy path keeps its tag, e.g. http://<host>:<port>/t/<job>/v1.
@@ -24,13 +24,13 @@ try:
     from harbor.agents.base import BaseAgent
     from harbor.environments.base import BaseEnvironment
     from harbor.models.agent.context import AgentContext
-except ImportError as exc:      # not a dependency of freehand-ai: only benchmark runs need it, and it needs Python 3.12
-    raise ImportError("the Harbor adapter needs the harbor package, which Freehand does not install: "
+except ImportError as exc:      # not a dependency of tenku: only benchmark runs need it, and it needs Python 3.12
+    raise ImportError("the Harbor adapter needs the harbor package, which Tenku does not install: "
                       "`pip install harbor` (Python 3.12 or later) in the environment that runs `harbor run`") from exc
 
-import freehand
+import tenku
 
-log = logging.getLogger("freehand.harbor")
+log = logging.getLogger("tenku.harbor")
 PKG = Path(__file__).resolve().parents[1]
 RUNTIME = PKG / "runtime"
 PROMPT = PKG / "prompt.md"
@@ -51,7 +51,7 @@ def _coerce(raw: str, like: Any) -> Any:
     return raw
 
 
-class FreehandAgent(BaseAgent):
+class TenkuAgent(BaseAgent):
     SUPPORTS_ATIF = False
 
     def __init__(self, logs_dir: Path, model_name: str | None = None, logger: logging.Logger | None = None,
@@ -60,22 +60,22 @@ class FreehandAgent(BaseAgent):
         super().__init__(logs_dir, model_name, logger, mcp_servers, skills_dir, *args, extra_env=extra_env,
                          load_trajectory=load_trajectory, environment_logs_dir=environment_logs_dir)
         self.overrides: dict[str, Any] = dict(kwargs)
-        self.root = str(self.overrides.pop("session_root", "/freehand"))
+        self.root = str(self.overrides.pop("session_root", "/tenku"))
         self._user = "root"
         self._context: AgentContext | None = None
         self._t0 = 0.0
 
     @staticmethod
     def name() -> str:
-        return "freehand"
+        return "tenku"
 
     def version(self) -> str | None:
-        return freehand.__version__
+        return tenku.__version__
 
     # ------------------------------------------------------------------ #
     def _config(self) -> dict[str, Any]:
         import importlib.util
-        spec = importlib.util.spec_from_file_location("freehand_runtime_defaults", RUNTIME / "agent.py")
+        spec = importlib.util.spec_from_file_location("tenku_runtime_defaults", RUNTIME / "agent.py")
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         spec.loader.exec_module(mod)
@@ -91,7 +91,7 @@ class FreehandAgent(BaseAgent):
             if key in cfg and key != "_doc":
                 cfg[key] = _coerce(raw if isinstance(raw, (dict, list)) else str(raw), cfg[key])
             else:
-                self.logger.warning("freehand: ignoring unknown agent kwarg %s", key)
+                self.logger.warning("tenku: ignoring unknown agent kwarg %s", key)
         return cfg
 
     # The in-container harness is pure stdlib, so an image without python3 only needs the distro package: the harness
@@ -110,7 +110,7 @@ class FreehandAgent(BaseAgent):
 
     # The agent user is whatever the task image declares (USER in its Dockerfile); it is not always root,
     # and a non-root user cannot create a directory at / . Probe candidates and keep the first writable one.
-    _ROOT_CANDIDATES = ("$HOME/.freehand/session", "/tmp/.freehand/session", "/var/tmp/.freehand/session")
+    _ROOT_CANDIDATES = ("$HOME/.tenku/session", "/tmp/.tenku/session", "/var/tmp/.tenku/session")
 
     async def _pick_root(self, environment: BaseEnvironment) -> None:
         cands = [self.root, *(c for c in self._ROOT_CANDIDATES if c != self.root)]
@@ -122,10 +122,10 @@ class FreehandAgent(BaseAgent):
         r = await environment.exec(f"sh -c {shlex.quote(probe)}")
         picked = (r.stdout or "").strip().splitlines()[-1].strip() if (r.stdout or "").strip() else ""
         if not picked:
-            raise RuntimeError("freehand setup failed: no writable harness root among "
+            raise RuntimeError("tenku setup failed: no writable harness root among "
                                f"{cands} (agent user {self._user or '?'}): {(r.stderr or '')[-400:]}")
         if picked != self.root:
-            log.info("freehand: %s is not writable for this image's agent user, using %s instead", self.root, picked)
+            log.info("tenku: %s is not writable for this image's agent user, using %s instead", self.root, picked)
         self.root = picked
 
     async def setup(self, environment: BaseEnvironment) -> None:
@@ -135,14 +135,14 @@ class FreehandAgent(BaseAgent):
         q = shlex.quote(self.root)
         r = await environment.exec(f"mkdir -p {q}/src {q}/log {q}/.state && python3 --version")
         if r.return_code != 0:
-            log.info("freehand: no python3 in the image, installing it with the distro package manager")
+            log.info("tenku: no python3 in the image, installing it with the distro package manager")
             b = await environment.exec(self._PY_BOOTSTRAP)
             r = await environment.exec("python3 --version")
             if r.return_code != 0:
-                raise RuntimeError("freehand setup failed (python3 missing and could not be installed): "
+                raise RuntimeError("tenku setup failed (python3 missing and could not be installed): "
                                    f"{(b.stdout or '')[-800:]} {(b.stderr or '')[-800:]}")
-            log.info("freehand: installed %s (bootstrap exit %s)", (r.stdout or "").strip(), b.return_code)
-        log.info("freehand %s: container %s", freehand.__version__, (r.stdout or "").strip())
+            log.info("tenku: installed %s (bootstrap exit %s)", (r.stdout or "").strip(), b.return_code)
+        log.info("tenku %s: container %s", tenku.__version__, (r.stdout or "").strip())
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         self._context = context
@@ -186,15 +186,15 @@ class FreehandAgent(BaseAgent):
         )
         r = await environment.exec(f"sh -c {shlex.quote(install)} 2>&1")
         if r.return_code != 0:
-            raise RuntimeError(f"freehand: could not install the harness into {self.root} "
+            raise RuntimeError(f"tenku: could not install the harness into {self.root} "
                                f"(agent user {self._user}, exit {r.return_code}): "
                                f"{((r.stdout or '') + (r.stderr or ''))[-900:]}")
-        log.info("freehand: model=%s effort=%s api=%s", cfg["model"], cfg["reasoning_effort"], cfg["api_base"])
+        log.info("tenku: model=%s effort=%s api=%s", cfg["model"], cfg["reasoning_effort"], cfg["api_base"])
 
         poller = asyncio.create_task(self._poll_meta(environment))
         try:
-            r = await environment.exec(f"bash {self.root}/src/run.sh", cwd=self.root, env={"FREEHAND_SESSION": self.root})
-            log.info("freehand: run.sh exited %s", r.return_code)
+            r = await environment.exec(f"bash {self.root}/src/run.sh", cwd=self.root, env={"TENKU_SESSION": self.root})
+            log.info("tenku: run.sh exited %s", r.return_code)
         finally:
             poller.cancel()
             try:
@@ -205,7 +205,7 @@ class FreehandAgent(BaseAgent):
                 await self._refresh(environment)
                 await environment.download_dir(self.root, self.logs_dir / "harness")
             except Exception:  # noqa: BLE001
-                log.warning("freehand: could not download the harness dir", exc_info=True)
+                log.warning("tenku: could not download the harness dir", exc_info=True)
 
     # ------------------------------------------------------------------ #
     async def _poll_meta(self, environment: BaseEnvironment) -> None:
@@ -214,7 +214,7 @@ class FreehandAgent(BaseAgent):
             try:
                 await self._refresh(environment)
             except Exception:  # noqa: BLE001
-                log.debug("freehand: meta poll failed", exc_info=True)
+                log.debug("tenku: meta poll failed", exc_info=True)
 
     async def _refresh(self, environment: BaseEnvironment) -> None:
         r = await environment.exec(f"cat {self.root}/.state/meta.json 2>/dev/null")
@@ -228,5 +228,5 @@ class FreehandAgent(BaseAgent):
         ctx.n_cache_tokens = int(meta.get("cached_tokens") or 0)
         ctx.n_output_tokens = int(meta.get("output_tokens") or 0)
         ctx.cost_usd = float(meta.get("cost_usd") or 0.0)
-        ctx.metadata = {"harness": "freehand", "version": freehand.__version__, **{k: v for k, v in meta.items() if k not in ("t0",)},
+        ctx.metadata = {"harness": "tenku", "version": tenku.__version__, **{k: v for k, v in meta.items() if k not in ("t0",)},
                         "run_elapsed_s": round(time.time() - self._t0, 1), "logs": str(self.logs_dir / "harness")}

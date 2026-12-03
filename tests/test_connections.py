@@ -1,9 +1,9 @@
-"""`freehand login <service>` switches the provider of new sessions and keeps each provider's settings to come back to."""
+"""`tenku login <service>` switches the provider of new sessions and keeps each provider's settings to come back to."""
 from __future__ import annotations
 
 import pytest
 
-from freehand import connections, session
+from tenku import connections, session
 
 
 def test_switching_back_restores_the_providers_earlier_settings(isolated_home):

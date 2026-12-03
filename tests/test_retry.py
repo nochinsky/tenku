@@ -225,7 +225,7 @@ def test_failed_reasoning_does_not_return_after_reloading_history(runner):
 
 
 def test_retry_settings_apply_to_new_sessions_only(tmp_path):
-    from freehand import session
+    from tenku import session
 
     values = {"request_max_retries": 0, "stream_max_retries": 2, "unbounded_connection_retries": False,
               "stream_idle_timeout_ms": 60000, "retry_budget_s": None}

@@ -36,8 +36,8 @@ HOLE = "<items>"                                       # where the item list sit
 
 
 def trace_dir(root: Path) -> Path:
-    """Where the trace of a run rooted at *root* goes: beside it, never inside. A Freehand session
-    ($FREEHAND_HOME/sessions/<id>) uses $FREEHAND_HOME/trace/<id>; anything else a hidden sibling, .<name>.trace."""
+    """Where the trace of a run rooted at *root* goes: beside it, never inside. A Tenku session
+    ($TENKU_HOME/sessions/<id>) uses $TENKU_HOME/trace/<id>; anything else a hidden sibling, .<name>.trace."""
     root = Path(root)
     if root.parent.name == "sessions":
         return root.parent.parent / "trace" / root.name

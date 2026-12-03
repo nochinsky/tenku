@@ -4,12 +4,12 @@ from __future__ import annotations
 import json
 
 
-from freehand import session
-from freehand.runtime import progress
+from tenku import session
+from tenku.runtime import progress
 
 
 def test_headless_and_older_sessions_stay_off(tmp_path):
-    from freehand.runtime.agent import Agent
+    from tenku.runtime.agent import Agent
 
     d = session.create(tmp_path, interactive=False)
     assert "progress_updates" not in json.loads((d / "config.json").read_text())

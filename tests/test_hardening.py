@@ -13,10 +13,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from fakes import FakeResponses, call, make_session, say, transcript
-from freehand import cli, hooks, mcp, session, stats
-from freehand.runtime import agent as runtime
-from freehand.runtime import shellenv, wsclient
-from freehand.snapshots import Snapshots
+from tenku import cli, hooks, mcp, session, stats
+from tenku.runtime import agent as runtime
+from tenku.runtime import shellenv, wsclient
+from tenku.snapshots import Snapshots
 
 
 # ---- 1. Environment policy and folder trust ------------------------------------------------------------------------ #
@@ -182,7 +182,7 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
 
     cli.main(["doctor"])
     doc_out = capsys.readouterr().out
-    assert "Freehand" in doc_out and "git" in doc_out and "disk" in doc_out
+    assert "Tenku" in doc_out and "git" in doc_out and "disk" in doc_out
 
     assert cli.main(["gc", "--dry-run"]) == 0
     dry_out = capsys.readouterr().out

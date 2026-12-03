@@ -1,4 +1,4 @@
-"""Saved model connections: `freehand login <service>` switches the provider of new sessions, and the settings each
+"""Saved model connections: `tenku login <service>` switches the provider of new sessions, and the settings each
 provider had before are kept as a profile, so switching back restores them. The active profile's fields also stay at
 the top level of config.json, where everything else reads them."""
 from __future__ import annotations
@@ -7,8 +7,8 @@ from copy import deepcopy
 from typing import Any
 import uuid
 
-from freehand import session
-from freehand.runtime import providers
+from tenku import session
+from tenku.runtime import providers
 
 
 class ConnectionSettingsError(ValueError):

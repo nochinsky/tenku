@@ -9,8 +9,8 @@ from pathlib import Path
 
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
-from freehand import session
-from freehand.snapshots import Snapshots
+from tenku import session
+from tenku.snapshots import Snapshots
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -121,7 +121,7 @@ def test_undo_command_in_the_repl_restores_files_and_tells_the_model(tmp_path):
 
 
 def test_large_files_and_what_can_be_made_again_are_left_out_and_stay_out(tmp_path, monkeypatch):
-    from freehand import snapshots
+    from tenku import snapshots
     monkeypatch.setattr(snapshots, "MAX_FILE_BYTES", 1000)
     work = tmp_path / "work"
     (work / "node_modules" / "x").mkdir(parents=True)

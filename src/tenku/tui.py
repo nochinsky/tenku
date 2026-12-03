@@ -45,7 +45,7 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
-from freehand import meter
+from tenku import meter
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -804,7 +804,7 @@ class InputArea:
 
         expand = getattr(self.host, "expand_pastes", lambda text: text)
         text = expand(self.buffer.text)
-        fd, path = tempfile.mkstemp(prefix="freehand-", suffix=".md")
+        fd, path = tempfile.mkstemp(prefix="tenku-", suffix=".md")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         argv = editor_command(path, text)
@@ -1701,7 +1701,7 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
                 pass
 
     try:
-        done = run_question(app, pre_run=lambda: threading.Thread(target=run, name="freehand-wait",
+        done = run_question(app, pre_run=lambda: threading.Thread(target=run, name="tenku-wait",
                                                                    daemon=True).start())
     except (KeyboardInterrupt, EOFError):
         done = False

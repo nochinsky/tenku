@@ -38,10 +38,10 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import __version__, brand, cli, export, hooks, inputs, meter, session, style, tui, usercommands
-from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
-from freehand.snapshots import SnapshotError, Snapshots
+from tenku import __version__, brand, cli, export, hooks, inputs, meter, session, style, tui, usercommands
+from tenku.runtime import auth, providers
+from tenku.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
+from tenku.snapshots import SnapshotError, Snapshots
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # the commands as /help groups them; the `/` menu lists them in this order
@@ -83,7 +83,7 @@ NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
-GATEWAY_DOC = "https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md"
+GATEWAY_DOC = "https://github.com/nochinsky/tenku/blob/main/docs/gateway.md"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
 ELBOW = INDENT = " │    "                              # tool output and diffs, under the thread
@@ -230,7 +230,7 @@ def plan_text(agent: Agent) -> str:
     via = f" via {urlparse_host(base)}" if base and own and base != own else ""
     if provider == "anthropic":
         key = key_text(env)
-        return f"Anthropic API{via} · {key}" if key else "Anthropic API · no key: freehand login anthropic"
+        return f"Anthropic API{via} · {key}" if key else "Anthropic API · no key: tenku login anthropic"
     if provider == "openai-chat":
         return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
     kind = agent.meta.get("auth") or ""
@@ -860,7 +860,7 @@ class Renderer:
         self.in_turn = True
 
     def command(self, text: str) -> None:
-        """A slash command as it was typed. Not on a band and not the start of a turn: it is a word to Freehand,
+        """A slash command as it was typed. Not on a band and not the start of a turn: it is a word to Tenku,
         not to the model, and its answer follows right under it."""
         self.close_line()
         self.gap("command", aside=True)
@@ -1233,7 +1233,7 @@ class Interactive:
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
-        # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
+        # `tenku "task"`: sent at once, or waiting in the input while the person signs in first
         self.first = None if self.setup_due else first
         if first and self.setup_due:
             self.prefill = first
@@ -1538,7 +1538,7 @@ class Interactive:
                         self.set_session_config("context_window", window)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
-        threading.Thread(target=work, name="freehand-models", daemon=True).start()
+        threading.Thread(target=work, name="tenku-models", daemon=True).start()
 
     def run(self) -> int:
         from prompt_toolkit.patch_stdout import patch_stdout
@@ -1549,7 +1549,7 @@ class Interactive:
         self.refresh_models_later()
         warm_models(self.agent.cfg)                  # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
-        threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        threading.Thread(target=self.follow_output, name="tenku-follow", daemon=True).start()
         try:
             return self.loop(patch_stdout)
         finally:
@@ -1570,7 +1570,7 @@ class Interactive:
         used = [f"{kfmt(m['input_tokens'])} in · {kfmt(m['output_tokens'])} out"] if m.get("input_tokens") else []
         cost = cost_text(self.agent, long=False)
         return " · ".join(["Session saved", *used, *([cost] if cost else []),
-                           f"freehand -c resumes it here (or --resume {self.dir.name})"])
+                           f"tenku -c resumes it here (or --resume {self.dir.name})"])
 
     def follow_output(self) -> None:
         """With ctrl+o open, the running command's whole output grows in the log as it comes."""
@@ -1626,7 +1626,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.release()
         if self.log is None:
-            self.renderer.notice("Session saved · freehand -c resumes it here")
+            self.renderer.notice("Session saved · tenku -c resumes it here")
         return 0
 
     def compose(self, text: str) -> tuple[str, list[tuple[str, bytes]], list[str], list[str]]:
@@ -1752,7 +1752,7 @@ class Interactive:
         return self.agent.cfg.get("project_instructions", True) is not False
 
     def menu_commands(self) -> dict[str, str]:
-        """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
+        """The `/` menu: Tenku's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
                 for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
@@ -1788,7 +1788,7 @@ class Interactive:
                     self.busy = False
                 self.refresh()
 
-        self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
+        self.worker = threading.Thread(target=work, name="tenku-turn", daemon=True)
         self.worker.start()
 
     def return_pending(self) -> None:
@@ -1841,7 +1841,7 @@ class Interactive:
             return
         if mode == "system" and sys.platform == "darwin":
             message = "Turn finished" if status in ("replied", "done") else f"Turn ended: {status}"
-            subprocess.run(["osascript", "-e", f'display notification "{message}" with title "Freehand"'],
+            subprocess.run(["osascript", "-e", f'display notification "{message}" with title "Tenku"'],
                            capture_output=True, timeout=5)
         else:
             sys.stdout.write("\a")
@@ -1855,7 +1855,7 @@ class Interactive:
 
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
-        self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        self.agent.sync()                    # turns run meanwhile by another Tenku on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
@@ -1929,7 +1929,7 @@ class Interactive:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
-                threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
+                threading.Thread(target=session.auto_title, args=(self.dir,), name="tenku-title", daemon=True).start()
         self.notify(elapsed, status)
         window = self.agent.cfg.get("context_window")
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
@@ -2155,7 +2155,7 @@ class Interactive:
         self.renderer.info(Deferred(build))
 
     def credentials(self) -> list[str]:
-        """Every credential Freehand could use, by name only: the sign-in, and keys saved or in the environment;
+        """Every credential Tenku could use, by name only: the sign-in, and keys saved or in the environment;
         the one this session signs with is marked."""
         store = auth.Store()
         acct = store.active()
@@ -2175,7 +2175,7 @@ class Interactive:
         return found
 
     def status(self) -> None:
-        from freehand import mcp
+        from tenku import mcp
         m, cfg = self.agent.meta, self.agent.cfg
         grid = Table.grid(padding=(0, 3))
         grid.add_column(style="dim", no_wrap=True)
@@ -2340,7 +2340,7 @@ class Interactive:
             grid.add_column(style="dim")
             for s in found:
                 grid.add_row(s["name"], s["description"])
-            self.renderer.info(grid if found else Text("No skills: `freehand skills` says where they go.", style="dim"))
+            self.renderer.info(grid if found else Text("No skills: `tenku skills` says where they go.", style="dim"))
         elif cmd == "/new":
             self.open(session.create(self.cwd, interactive=True, overrides={**self.overrides, **self.permissions()}))
             self.forget_inputs()
@@ -2355,7 +2355,7 @@ class Interactive:
             else:
                 self.say("Usage: /rename <title>", "dim")
         elif cmd == "/export":
-            target = Path(arg).expanduser() if arg else self.cwd / f"freehand-{self.dir.name}.html"
+            target = Path(arg).expanduser() if arg else self.cwd / f"tenku-{self.dir.name}.html"
             text = session.export_markdown(self.dir) if target.suffix.lower() in (".md", ".markdown") else export.export_html(self.dir)
             target.write_text(text, encoding="utf-8")
             link = Text("Saved ")
@@ -2388,14 +2388,14 @@ class Interactive:
 
     # ---- signing in and out ---------------------------------------------------------------------------------------- #
     def login(self) -> bool:
-        """The ways to give Freehand something to sign its requests with, as a list to pick from. Returns whether
+        """The ways to give Tenku something to sign its requests with, as a list to pick from. Returns whether
         this session has it afterwards."""
         missing = session.credentials_problem(self.agent.cfg) is not None
         rows = [("Continue with ChatGPT", "your Plus or Pro plan; opens the browser"),
                 ("Paste an OpenAI API key", "kept in auth.json, never shown"),
                 ("Paste an Anthropic API key", "for Claude models; kept the same way"),
                 ("Another service: OpenRouter, DeepSeek, Gemini…", "paste its API key; or a gateway or local server")]
-        pick = self.select("Set up Freehand" if missing else "Sign in", rows, filterable=False,
+        pick = self.select("Set up Tenku" if missing else "Sign in", rows, filterable=False,
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
@@ -2410,7 +2410,7 @@ class Interactive:
                 return self.adopt_credentials()
             self.say("A gateway (LiteLLM, OpenRouter) or a local server (Ollama, vLLM) is named in "
                      f"{short_path(session.settings_path())}: \"api_base\" and \"provider\", or \"gateway\" for one "
-                     "that serves several model families. `freehand login --key-env NAME` saves its key.\n"
+                     "that serves several model families. `tenku login --key-env NAME` saves its key.\n"
                      f"How to: docs/gateway.md · {GATEWAY_DOC}")
             return not missing
         if pick == 0:
@@ -2449,12 +2449,12 @@ class Interactive:
             return
         acct, first = got
         if not acct.get("plan_usage"):
-            self.say("Plan usage was not granted, so Freehand cannot use your ChatGPT plan with this sign-in. "
+            self.say("Plan usage was not granted, so Tenku cannot use your ChatGPT plan with this sign-in. "
                      "/login again and allow it, or save an API key.", "warn")
             return
         self.say(f"Signed in with ChatGPT as {acct.get('email') or acct.get('subject')}.", "ok")
         if first:
-            self.say("You're using your ChatGPT plan — Freehand's requests count toward your ChatGPT plan "
+            self.say("You're using your ChatGPT plan — Tenku's requests count toward your ChatGPT plan "
                      f"usage. Manage usage: {auth.USAGE_URL}", "bold")
 
     def login_key(self, service: str, default: bool = False) -> None:
@@ -2477,7 +2477,7 @@ class Interactive:
             self.say(f"{name} is set in the environment and comes first; the saved key is used when it is not.", "dim")
         if other_default and self.select(f"Use {label} for new sessions?", [
                 ("Yes", f"new sessions use {label} and its models"),
-                ("No", f"keep the provider you have; `freehand --provider {provider}` uses this key")],
+                ("No", f"keep the provider you have; `tenku --provider {provider}` uses this key")],
                 filterable=False) == 0:
             preset = session.SERVICES.get(service) or {}
             extra = {k: preset[k] for k in ("api_base", "api_key_env", "model")
@@ -2516,7 +2516,7 @@ class Interactive:
             found.append((name, f"{service} API key" if service else f"API key {name}", f"saved as {name}"))
         if not found:
             self.say("Nothing to remove: no ChatGPT sign-in and no saved API key."
-                     + (" A key in the environment is not Freehand's to remove." if self.credentials() else ""), "dim")
+                     + (" A key in the environment is not Tenku's to remove." if self.credentials() else ""), "dim")
             return
         chosen = found
         if len(found) > 1:
@@ -2543,12 +2543,12 @@ class Interactive:
     # ---- /mcp, /diff, /copy ---------------------------------------------------------------------------------------- #
     def mcp(self, arg: str = "") -> None:
         """The person's MCP servers; one of them, asked for its tools. Looking only: the model reaches a server from
-        bash, and servers are added and removed with `freehand mcp`."""
-        from freehand import mcp
+        bash, and servers are added and removed with `tenku mcp`."""
+        from tenku import mcp
         known = mcp.servers(session.load_settings())
         if not known:
-            self.say("No MCP servers. Add one from a shell: `freehand mcp add NAME -- COMMAND [ARGS...]` or "
-                     "`freehand mcp add NAME --url URL`.", "dim")
+            self.say("No MCP servers. Add one from a shell: `tenku mcp add NAME -- COMMAND [ARGS...]` or "
+                     "`tenku mcp add NAME --url URL`.", "dim")
             return
         names = list(known)
         if arg and arg not in known:
@@ -2557,7 +2557,7 @@ class Interactive:
         if not arg:
             pick = self.select("MCP servers", [(n, mcp.describe(known[n])) for n in names],
                                subtitle="Enter asks a server for its tools. The model reaches them from bash "
-                                        "(freehand mcp tools, freehand mcp call).")
+                                        "(tenku mcp tools, tenku mcp call).")
             if pick is None:
                 return
             arg = names[pick]
@@ -2696,7 +2696,7 @@ class Interactive:
         self.forget_inputs()
         self.start_over()
         self.say(f"Forked into {d.name}; the conversation goes on here. {before} is kept as it was: "
-                 f"/resume or freehand --resume {before}.", "dim")
+                 f"/resume or tenku --resume {before}.", "dim")
 
     def resume(self) -> None:
         """This folder's sessions to switch to; ctrl+a every folder's. ctrl+r renames the one marked, ctrl+d moves
@@ -2837,7 +2837,7 @@ def warm_models(cfg: dict[str, Any]) -> None:
         finally:
             with _models_lock:
                 _models_warming.discard(key)
-    threading.Thread(target=fetch, name="freehand-models", daemon=True).start()
+    threading.Thread(target=fetch, name="tenku-models", daemon=True).start()
 
 
 def _fetch_models(cfg: dict[str, Any]) -> list[str]:
@@ -2857,7 +2857,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
     if provider == "anthropic":
         if not key:
-            raise LookupError("No Anthropic API key: `freehand login anthropic` saves one "
+            raise LookupError("No Anthropic API key: `tenku login anthropic` saves one "
                               f"(or set ${cfg.get('api_key_env')}).")
         return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider)]
     can_list = key or provider == "openai-chat" or cfg.get("auth") == "none"
@@ -2868,7 +2868,7 @@ def discard(d: Path) -> None:
     """Remove a session that was never used, with its call trace."""
     import shutil
 
-    from freehand.runtime import calltrace
+    from tenku.runtime import calltrace
     shutil.rmtree(d, ignore_errors=True)
     shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
 
@@ -2956,7 +2956,7 @@ def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tup
 
 
 class JsonEvents:
-    """`freehand -p --json`: one JSON object per line on stdout for what the agent does."""
+    """`tenku -p --json`: one JSON object per line on stdout for what the agent does."""
 
     STREAM = {"response.output_text.delta": "text", "response.reasoning_summary_text.delta": "reasoning"}
 

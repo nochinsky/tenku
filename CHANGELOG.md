@@ -6,8 +6,13 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
-This is a personal fork of microsoft/FreeHand, branched at upstream commit `bea8d8b` (0.1.0 plus fixes). Entries
-below this section's "Removed" list are upstream's.
+This is Tenku, a personal fork of microsoft/FreeHand, branched at upstream commit `bea8d8b` (0.1.0 plus fixes).
+Entries below this section's "Changed" and "Removed" lists are upstream's, under its old name.
+
+### Changed
+- Renamed Freehand to Tenku: the command (`tenku`), the Python package and distribution (`tenku`), the home folder
+  (`~/.tenku`), the environment variables (`TENKU_HOME`, `TENKU_SESSION`, ...) and the Harbor adapter
+  (`tenku.integrations.harbor:TenkuAgent`). The terminal logo still shows upstream's script "f".
 
 ### Removed
 - Microsoft/upstream project boilerplate: translated READMEs, code of conduct, support and security policies, issue

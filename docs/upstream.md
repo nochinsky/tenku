@@ -1,6 +1,6 @@
 # This fork and upstream
 
-This repository is a personal fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand), branched at
+This repository, **Tenku**, is a personal fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand), branched at
 upstream commit **`bea8d8b`** (2026-12-03, version 0.1.0 plus fixes). It keeps upstream's MIT license and Microsoft's
 copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 [arXiv 2612.02442](https://arxiv.org/abs/2612.02442).
@@ -19,21 +19,25 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | Translated READMEs, code of conduct, support/security policies, issue/PR templates | Microsoft project boilerplate |
 | PyPI release and nightly live-provider workflows, `docs/releasing.md`, `install.sh` | publish/install upstream's package |
 
-`freehand update` no longer reinstalls from upstream's GitHub URL (that would replace the fork with upstream). Install
-the fork from its checkout with `uv tool install -e .`; `freehand update` then says to `git pull`.
+The fork was also renamed: `freehand` → `tenku` everywhere (package `src/tenku/`, command, `~/.tenku`, `TENKU_*`
+variables). An upstream fix's paths say `src/freehand/...`; `git cherry-pick` usually follows the rename, and when it
+does not, `git show <commit> | sed 's/freehand/tenku/g' | git apply -3` applies it to `src/tenku/...`.
+
+`tenku update` (upstream's `freehand update`) no longer reinstalls from upstream's GitHub URL (that would replace the fork with upstream). Install
+the fork from its checkout with `uv tool install -e .`; `tenku update` then says to `git pull`.
 
 Everything else is upstream's code, changed only where a removal or the points above needed it (`git log bea8d8b..`
 lists every change).
 
 ## Bringing in fixes from upstream
 
-The agent loop and providers (`src/freehand/runtime/`) are where upstream fixes matter most, and they are almost
+The agent loop and providers (`src/tenku/runtime/`, upstream's `src/freehand/runtime/`) are where upstream fixes matter most, and they are almost
 untouched here, so they usually apply cleanly:
 
 ```bash
 git remote add upstream https://github.com/microsoft/FreeHand.git   # once
 git fetch upstream
-git log --oneline bea8d8b..upstream/main -- src/freehand/runtime src/freehand/session.py src/freehand/ui.py
+git log --oneline bea8d8b..upstream/main -- src/freehand/runtime src/freehand/session.py src/freehand/ui.py  # upstream paths
 git cherry-pick <commit>          # one fix at a time; skip anything under web/, desktop/, server.py, control.py
 uv run pyflakes src tests && uv run pytest -q
 ```

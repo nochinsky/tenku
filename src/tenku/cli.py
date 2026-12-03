@@ -13,14 +13,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__
-from freehand.runtime import agent as runtime
-from freehand.runtime import auth, providers
+from tenku import __version__
+from tenku.runtime import agent as runtime
+from tenku.runtime import auth, providers
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
-DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
+DIST = "tenku"                 # the distribution name; the command and the package are called tenku
 CHECK_MODEL = "gpt-6.1-sol"          # live checks use this model by default, not the benchmark model (gpt-6-astra)
-# `freehand login <service>` saves an API key under the variable the provider reads it from.
+# `tenku login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
     "openai": ("OpenAI", providers.RESPONSES, "OPENAI_API_KEY"),
     "anthropic": ("Anthropic", providers.ANTHROPIC, "ANTHROPIC_API_KEY"),
@@ -40,9 +40,9 @@ KEY_SERVICES = {
     "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
 }
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
-                      "run `freehand` here once and trust the folder.")
-CHECK_TASK = ("This is a connectivity check of the Freehand harness. Call the bash tool with command "
-              "'echo freehand-check && cat check_token.txt' right now, then reply with its output.")
+                      "run `tenku` here once and trust the folder.")
+CHECK_TASK = ("This is a connectivity check of the Tenku harness. Call the bash tool with command "
+              "'echo tenku-check && cat check_token.txt' right now, then reply with its output.")
 
 
 def reasoning_round_trip(token: str, model: str, api_base: str) -> tuple[bool, str]:
@@ -97,7 +97,7 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
     *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
     person, and whether another provider/service is still the default."""
-    from freehand import session
+    from tenku import session
     store = auth.Store()
     others = store.has_login() or any(providers.api_key(v[2]) for v in KEY_SERVICES.values())
     store.set_api_key(name, key)
@@ -130,11 +130,11 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service)
     print("\n".join(said))
     if other_default:
-        from freehand import session
+        from tenku import session
         preset = session.SERVICES.get(args.service or "") or {}
         flags = f"--provider {provider}" + (
             f" --api-base {preset['api_base']} --api-key-env {name}" if preset.get("api_base") else "")
-        print(f"Use it with `freehand {flags}`, or make it the default: `freehand login {args.service} --default`.")
+        print(f"Use it with `tenku {flags}`, or make it the default: `tenku login {args.service} --default`.")
     return 0
 
 
@@ -166,16 +166,16 @@ def cmd_login(args: argparse.Namespace) -> int:
         return 1
     print(f"Signed in with ChatGPT as {acct.get('email') or acct['subject']}.")
     if not acct.get("plan_usage"):
-        print("Plan usage was not granted, so Freehand cannot use your ChatGPT plan with this sign-in. Run "
-              "`freehand login` again and allow it, or use your own API key (`freehand login openai`).")
+        print("Plan usage was not granted, so Tenku cannot use your ChatGPT plan with this sign-in. Run "
+              "`tenku login` again and allow it, or use your own API key (`tenku login openai`).")
         return 1
     if first:
         print("\nYou're using your ChatGPT plan\n"
-              "Freehand's requests count toward your ChatGPT plan usage. You can cap Freehand's weekly share or check "
+              "Tenku's requests count toward your ChatGPT plan usage. You can cap Tenku's weekly share or check "
               f"your usage at {auth.USAGE_URL}\n")
     print(plan_line())
     if args.default:
-        from freehand import session
+        from tenku import session
         session.set_default_provider(providers.RESPONSES)
     return 0
 
@@ -193,16 +193,16 @@ def cmd_logout(args: argparse.Namespace) -> int:
     if auth.logout(store):
         print("Signed out; the refresh token was revoked.")
     else:
-        print("Signed out locally, but revocation could not be confirmed. To be sure, disconnect Freehand in ChatGPT "
+        print("Signed out locally, but revocation could not be confirmed. To be sure, disconnect Tenku in ChatGPT "
               "Settings > Security and login > Sign in with ChatGPT.")
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    """Every credential Freehand could use, without showing any of them."""
+    """Every credential Tenku could use, without showing any of them."""
     import os
 
-    from freehand import session
+    from tenku import session
     store = auth.Store()
     acct = store.active()
     signed_in = bool(acct and acct.get("refresh_token"))
@@ -211,18 +211,18 @@ def cmd_status(args: argparse.Namespace) -> int:
         if acct.get("plan_usage"):
             print(plan_line())
         else:
-            print("Plan usage is not enabled for this sign-in; run `freehand login` again and allow it.")
+            print("Plan usage is not enabled for this sign-in; run `tenku login` again and allow it.")
         left = float(acct.get("expires_at") or 0) - time.time()
         print(f"Access token: {'valid for %d min' % (left // 60) if left > 0 else 'expired'} (refreshed automatically)")
     else:
-        print("Not signed in with ChatGPT (`freehand login`).")
+        print("Not signed in with ChatGPT (`tenku login`).")
     saved = store.api_keys()
     names = sorted({v[2] for v in KEY_SERVICES.values()} | set(saved))
     found = [(n, "environment" if os.environ.get(n) else "saved") for n in names if os.environ.get(n) or n in saved]
     for name, where in found:
         print(f"API key {name}: {where}")
     if not found:
-        print("No API keys (`freehand login openai`, `freehand login anthropic`, or the environment).")
+        print("No API keys (`tenku login openai`, `tenku login anthropic`, or the environment).")
     settings = session.load_settings()
     print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
           + (" (through the gateway in config.json)" if session.gateway() else ""))
@@ -232,7 +232,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_models(args: argparse.Namespace) -> int:
     """The models of the provider new sessions use (or --provider), with whatever credential a session would."""
-    from freehand import session
+    from tenku import session
     if getattr(args, "sync", False):
         try:
             count = session.sync_catalog(url=args.catalog_url or None)
@@ -289,7 +289,7 @@ def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
 def cmd_check(args: argparse.Namespace) -> int:
     """Live check of a provider or the ChatGPT sign-in: model list, then a tiny agent run that streams, calls bash,
     carries reasoning and harness status messages across requests, and finishes."""
-    from freehand import session as sess
+    from tenku import session as sess
     ok = True
 
     def report(passed: bool, text: str) -> None:
@@ -314,7 +314,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                    and bool(acct and acct.get("refresh_token")) and not overrides.get("api_key_env"))
     if use_chatgpt:
         assert acct is not None
-        print(f"Freehand {__version__} check: Sign in with ChatGPT as {acct.get('email') or acct['subject']}")
+        print(f"Tenku {__version__} check: Sign in with ChatGPT as {acct.get('email') or acct['subject']}")
         print(f"  {plan_line()}")
         print("  This sends a few small requests on your ChatGPT plan.")
         try:
@@ -337,7 +337,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         base = str(cfg.get("api_base") or "")
         env = str(cfg.get("api_key_env") or "")
         key = providers.api_key(env)
-        print(f"Freehand {__version__} check: {prov_name} at {base}")
+        print(f"Tenku {__version__} check: {prov_name} at {base}")
         slugs = []
         try:
             listed = sess.refresh_models(key or "", base, prov_name)
@@ -353,7 +353,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     print(f"  model for the run: {model} (reasoning effort {args.effort})")
     events: Counter[str] = Counter()
-    with tempfile.TemporaryDirectory(prefix="freehand-check-") as td:
+    with tempfile.TemporaryDirectory(prefix="tenku-check-") as td:
         sdir, work = Path(td) / "session", Path(td) / "work"
         sdir.mkdir()
         work.mkdir()
@@ -374,7 +374,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     report(events["response.completed"] >= 1 and events["response.output_item.done"] >= 1,
            f"streaming: {events['response.completed']} completed responses, {sum(events.values())} events")
     outputs = _tool_outputs(items, prov_name)
-    report(any("freehand-check" in o for o in outputs), "function tool call (bash) accepted and executed")
+    report(any("tenku-check" in o for o in outputs), "function tool call (bash) accepted and executed")
     if use_chatgpt:
         try:
             passed, detail = reasoning_round_trip(store.access_token(), model, runtime.DEFAULT_CONFIG["api_base"])
@@ -394,12 +394,12 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
-    from freehand import session, style, tui
+    from tenku import session, style, tui
     palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
     rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
             ("No", "its AGENTS.md and project skills are left out")]
     pick = tui.select("Do you trust the files in this folder?", rows, style=style.pt_style(palette), filterable=False,
-                      subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: Freehand "
+                      subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: Tenku "
                                "has no sandbox. Use a container for code you do not trust.")
     if pick is None:
         return None
@@ -413,7 +413,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
 
-    from freehand import session, ui
+    from tenku import session, ui
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
@@ -423,7 +423,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     if resume:
         d = session.find(resume)
         if d is None:
-            print(f"No single session matches {resume!r} (see `freehand sessions --all`).", file=sys.stderr)
+            print(f"No single session matches {resume!r} (see `tenku sessions --all`).", file=sys.stderr)
             return 2
     elif cont or resume is not None:
         found = session.for_cwd(cwd, interactive_only=False)
@@ -450,7 +450,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         agent.load_config()
         problem = session.credentials_problem(agent.cfg)
         if problem:                                  # before any request: the service would only answer 401
-            from freehand.runtime import calltrace
+            from tenku.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
             print(problem, file=sys.stderr)
@@ -461,7 +461,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
                                    + task.strip() + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:
-        # the answer is what stdout is for: `x=$(freehand -p ...)` must not take an error for one
+        # the answer is what stdout is for: `x=$(tenku -p ...)` must not take an error for one
         print(summary, file=sys.stdout if rc == 0 else sys.stderr)
     return rc
 
@@ -470,7 +470,7 @@ VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-ba
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
-    """`freehand "fix the failing test"`: a first word that is not a subcommand is treated as the session's first
+    """`tenku "fix the failing test"`: a first word that is not a subcommand is treated as the session's first
     message. Returns the arguments without it, and the message."""
     i = 0
     while i < len(argv):
@@ -501,7 +501,7 @@ def parse(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespac
 
 
 def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
-    from freehand import session
+    from tenku import session
     if wanted:
         root = session.sessions_dir()
         matches = sorted(d for d in root.iterdir() if d.is_dir() and d.name.startswith(wanted)) if root.is_dir() else []
@@ -515,7 +515,7 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
         return None
     if latest:
         return found[0]["path"]
-    from freehand import style, tui, ui
+    from tenku import style, tui, ui
     palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
     pick = tui.select("Resume a session", ui.session_rows(found), style=style.pt_style(palette),
                       subtitle="Esc starts a new session")
@@ -524,9 +524,9 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
 
 def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, Any]) -> int:
     if not sys.stdin.isatty():
-        print("The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.", file=sys.stderr)
+        print("The interactive session needs a terminal; use `tenku -p \"<task>\"` for scripts.", file=sys.stderr)
         return 2
-    from freehand import session, ui
+    from tenku import session, ui
     d = pick_session(cwd, args.resume or None, args.cont) if (args.cont or args.resume is not None) else None
     resumed = d is not None
     if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
@@ -549,14 +549,14 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
 
 
 def cmd_sessions(args: argparse.Namespace) -> int:
-    from freehand import session
+    from tenku import session
     if args.action in ("rm", "export"):
         d = session.find(args.id) if args.id else None
         if d is None:
-            print(f"No single session matches {args.id!r} (see `freehand sessions`).", file=sys.stderr)
+            print(f"No single session matches {args.id!r} (see `tenku sessions`).", file=sys.stderr)
             return 1
         if args.action == "export":
-            from freehand import export
+            from tenku import export
             html = args.html or bool(args.output and args.output.lower().endswith((".html", ".htm")))
             text = export.export_html(d) if html else session.export_markdown(d)
             if args.output:
@@ -568,7 +568,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
         if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
             return 1
         import shutil
-        from freehand.runtime import calltrace
+        from tenku.runtime import calltrace
         shutil.rmtree(d)
         shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
         print(f"Deleted {d.name}")
@@ -590,20 +590,20 @@ def cmd_sessions(args: argparse.Namespace) -> int:
 def cmd_trace(args: argparse.Namespace) -> int:
     """What every model call of a session was sent and got back, from its log/trace (see runtime/calltrace.py)."""
     import json
-    from freehand import session
-    from freehand.runtime import calltrace
+    from tenku import session
+    from tenku.runtime import calltrace
     if args.id:
         d = session.find(args.id)
     else:
         here = session.for_cwd(Path.cwd(), interactive_only=False)
         d = Path(here[0]["path"]) if here else None
     if d is None:
-        print(f"No single session matches {args.id!r} (see `freehand sessions`)." if args.id
+        print(f"No single session matches {args.id!r} (see `tenku sessions`)." if args.id
               else "No session here yet (pass a session ID).", file=sys.stderr)
         return 1
     r = calltrace.Reader(calltrace.trace_dir(d))
     if not r.requests:
-        print(f"{d.name} has no call trace: sessions record one from this version of Freehand on.", file=sys.stderr)
+        print(f"{d.name} has no call trace: sessions record one from this version of Tenku on.", file=sys.stderr)
         return 1
     if args.request is not None:
         if args.request not in r.requests:
@@ -640,13 +640,13 @@ def cmd_trace(args: argparse.Namespace) -> int:
         what = (f"ok · {u.get('input_tokens', 0):,} in, {u.get('output_tokens', 0):,} out" if o.get("ok")
                 else f"failed: {o.get('status') or o.get('error_type') or 'no answer'}" if o else "no outcome (cut short)")
         print(f"{n:>4}  {rec['turn']:>4}  {rec['items']:>5}  {len(rec['add']):>4}  {what}")
-    print("freehand trace ID --request N prints a request exactly as sent; --verify checks them all.")
+    print("tenku trace ID --request N prints a request exactly as sent; --verify checks them all.")
     return 0
 
 
 def cmd_skills(args: argparse.Namespace) -> int:
     """The skills a session started here would be told about, and where they are looked for."""
-    from freehand import session
+    from tenku import session
     cwd = Path.cwd()
     trusted = session.trust(cwd) is True
     found = session.skills(cwd, project=trusted)
@@ -665,7 +665,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
 
-    from freehand import mcp, session
+    from tenku import mcp, session
     settings = session.read_settings()
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
@@ -675,8 +675,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             tag = " (persistent)" if spec.get("persistent") else ""
             print(f"{name}  {mcp.describe(spec)}{tag}")
         if not known:
-            print("No MCP servers. Add one with `freehand mcp add NAME -- COMMAND [ARGS...]` or "
-                  "`freehand mcp add NAME --url URL`.")
+            print("No MCP servers. Add one with `tenku mcp add NAME -- COMMAND [ARGS...]` or "
+                  "`tenku mcp add NAME --url URL`.")
         return 0
     if action == "add":
         pairs = {}
@@ -697,7 +697,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                  **({"persistent": True} if getattr(args, "persistent", False) else {})})
         session.save_setting("mcp_servers", {**raw, args.server: spec})
         print(f"Added {args.server}: {mcp.describe(spec)}\nNew sessions are told about it; "
-              f"`freehand mcp tools {args.server}` checks that it answers.")
+              f"`tenku mcp tools {args.server}` checks that it answers.")
         return 0
     if action == "remove":
         if args.server not in raw:
@@ -709,7 +709,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     spec = known.get(args.server)
     if spec is None:
         print(f"No MCP server is called {args.server!r}" + (f"; there are: {', '.join(known)}." if known else
-              "; none is set up (`freehand mcp add`)."), file=sys.stderr)
+              "; none is set up (`tenku mcp add`)."), file=sys.stderr)
         return 2
     if action == "_daemon":
         return mcp.serve_daemon(args.server, spec)
@@ -783,7 +783,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     import os as _os
     import stat
 
-    from freehand import session
+    from tenku import session
     ok = True
 
     def row(passed: bool | None, label: str, detail: str) -> None:
@@ -793,7 +793,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         mark = "✓" if passed is True else "!" if passed is None else "✗"
         print(f"  {mark} {label:<16} {detail}")
 
-    print(f"Freehand {__version__} doctor ({sys.platform}, Python {sys.version.split()[0]})")
+    print(f"Tenku {__version__} doctor ({sys.platform}, Python {sys.version.split()[0]})")
     # 1. Git (needed for /undo snapshots and @file indexing)
     git_bin = shutil.which("git")
     if git_bin:
@@ -808,7 +808,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     cfg = session.new_config(Path.cwd(), interactive=True)
     prob = session.credentials_problem(cfg)
     row(prob is None, "credentials",
-        "configured" if prob is None else "not configured — run `freehand login` or set an API key")
+        "configured" if prob is None else "not configured — run `tenku login` or set an API key")
     home = auth.home()
     for fname in ("auth.json",):
         fp = home / fname
@@ -823,18 +823,18 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     editor = _os.environ.get("VISUAL") or _os.environ.get("EDITOR") or "unset"
     clip = ("osascript" if sys.platform == "darwin" else shutil.which("wl-paste") or shutil.which("xclip") or "none")
     row(True, "tools", f"editor={editor}, clipboard={clip}")
-    # 5. Disk usage under ~/.freehand
+    # 5. Disk usage under ~/.tenku
     sizes = {name: _dir_bytes(home / name) for name in ("sessions", "trace", "snapshots", "trash")}
     total = sum(sizes.values())
     parts = ", ".join(f"{k} {_fmt_bytes(v)}" for k, v in sizes.items() if v)
     detail = f"{_fmt_bytes(total)} ({parts})" if parts else "0 B (empty)"
-    row(None if total > 1_000_000_000 else True, "disk", detail + (" — run `freehand gc`" if total > 1e9 else ""))
+    row(None if total > 1_000_000_000 else True, "disk", detail + (" — run `tenku gc`" if total > 1e9 else ""))
     return 0 if ok else 1
 
 
 def cmd_gc(args: argparse.Namespace) -> int:
-    """Reclaim disk space under ~/.freehand (old trash, orphan traces, stale snapshots, rotated logs, old outputs)."""
-    from freehand import session
+    """Reclaim disk space under ~/.tenku (old trash, orphan traces, stale snapshots, rotated logs, old outputs)."""
+    from tenku import session
     home = auth.home()
     cutoff = time.time() - max(0.0, float(args.days)) * 86400.0
     dry = bool(args.dry_run)
@@ -907,9 +907,9 @@ def cmd_gc(args: argparse.Namespace) -> int:
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
-    from freehand import stats
+    from tenku import stats
     by = stats.collect(args.days)
-    print(f"Token use in the last {args.days:g} days (Freehand sessions; Codex and Claude Code from their local logs)")
+    print(f"Token use in the last {args.days:g} days (Tenku sessions; Codex and Claude Code from their local logs)")
     for line in stats.report(by, args.by_model):
         print(line)
     if not by:
@@ -930,19 +930,19 @@ def update_command(prefix: Path, package_file: Path) -> list[str] | None:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
-    import freehand
-    cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
+    import tenku
+    cmd = update_command(Path(sys.prefix), Path(tenku.__file__))
     if cmd is None:
-        root = Path(freehand.__file__).resolve().parents[2]
+        root = Path(tenku.__file__).resolve().parents[2]
         if "site-packages" in root.parts:
-            print(f"Freehand {__version__} was installed with pip; reinstall it from your checkout of the fork.")
+            print(f"Tenku {__version__} was installed with pip; reinstall it from your checkout of the fork.")
         else:
-            print(f"Freehand {__version__} runs from a source checkout at {root}; update it with git pull.")
+            print(f"Tenku {__version__} runs from a source checkout at {root}; update it with git pull.")
         return 0
     if not shutil.which(cmd[0]) and not Path(cmd[0]).is_absolute():
-        print(f"Freehand was installed with {cmd[0]}, which is not on PATH. Run: {' '.join(cmd)}", file=sys.stderr)
+        print(f"Tenku was installed with {cmd[0]}, which is not on PATH. Run: {' '.join(cmd)}", file=sys.stderr)
         return 1
-    print(f"Freehand {__version__}: {' '.join(cmd)}")
+    print(f"Tenku {__version__}: {' '.join(cmd)}")
     return subprocess.call(cmd)
 
 
@@ -950,16 +950,16 @@ def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else list(argv)
     if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
         print(
-            "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
-            "Run Freehand inside WSL2 instead:\n"
+            "Tenku does not run natively on Windows yet (it requires POSIX bash).\n"
+            "Run Tenku inside WSL2 instead:\n"
             "  1. PowerShell: wsl --install\n"
-            "  2. Inside WSL2, from a checkout of Freehand: uv tool install -e .",
+            "  2. Inside WSL2, from a checkout of Tenku: uv tool install -e .",
             file=sys.stderr,
         )
         return 2
-    parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
+    parser = argparse.ArgumentParser(prog="tenku", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
-    parser.add_argument("--version", action="version", version=f"freehand {__version__}")
+    parser.add_argument("--version", action="version", version=f"tenku {__version__}")
     parser.add_argument("-p", "--print", dest="task", metavar="TASK", help="run TASK without the interactive UI; "
                         "activity goes to stderr, the final summary to stdout. `-p -` reads TASK from standard input")
     parser.add_argument("--json", action="store_true", help="with -p: print one JSON event per line on stdout "
@@ -1046,18 +1046,18 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
-    p = sub.add_parser("stats", help="token use: Freehand, and Codex and Claude Code from their local logs")
+    p = sub.add_parser("stats", help="token use: Tenku, and Codex and Claude Code from their local logs")
     p.add_argument("--days", type=float, default=7, help="period in days (default 7)")
     p.add_argument("--by-model", action="store_true", help="one row per tool and model")
     p.set_defaults(func=cmd_stats)
     sub.add_parser("doctor", help="offline environment and security self-check (no API calls)").set_defaults(
         func=cmd_doctor)
-    p = sub.add_parser("gc", help="reclaim disk space under ~/.freehand (old trash, orphan traces, snapshots)")
+    p = sub.add_parser("gc", help="reclaim disk space under ~/.tenku (old trash, orphan traces, snapshots)")
     p.add_argument("--days", type=float, default=30,
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
     p.set_defaults(func=cmd_gc)
-    sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)").set_defaults(
+    sub.add_parser("update", help="upgrade Tenku with the tool that installed it (uv, pipx or pip)").set_defaults(
         func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
     p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")
@@ -1073,7 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
     args.first = first
     if first is not None and args.task is not None:
         parser.error(f"give the task once: after -p, or as {first!r} without -p")
-    from freehand import session
+    from tenku import session
     try:
         session.read_settings()
     except session.SettingsError as exc:             # going on would mean the defaults, and writing over the file

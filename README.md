@@ -1,36 +1,31 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
-    <img src="docs/assets/readme-header-light.svg?v=bold-2" alt="Freehand. Give the model a freehand!" width="640">
-  </picture>
-</p>
-
-<p align="center">
   <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
   <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
 </p>
 
-# Freehand
+# Tenku
 
-> **This is a personal, terminal-only fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand).** The
-> browser interface, the desktop app and the release tooling were removed; see [docs/upstream.md](docs/upstream.md)
-> for what changed and how to bring in fixes from upstream. Everything below describes the harness as it is here.
+> **Tenku (天空, "the open sky") is a personal, terminal-only fork of
+> [microsoft/FreeHand](https://github.com/microsoft/FreeHand).** The browser interface, the desktop app and the release
+> tooling were removed; see [docs/upstream.md](docs/upstream.md) for what changed and how to bring in fixes from
+> upstream. Everything below describes the harness as it is here.
 
 **An agent harness that leaves the decisions to the model.**
 
-Freehand gives a frontier model a runtime description of about 200 words, one `bash` tool, and control over its own
-context. Against Codex, Claude Code, Gemini CLI, OpenCode, Pi and DeepSeek Harness, on five benchmarks with three model
-families, it scored highest and cost least in every setting we ran, and it was fastest on average.
+Tenku gives a frontier model a runtime description of about 200 words, one `bash` tool, and control over its own
+context. In the paper's runs of upstream Freehand against Codex, Claude Code, Gemini CLI, OpenCode, Pi and DeepSeek
+Harness, on five benchmarks with three model families, it scored highest and cost least in every setting, and it was
+fastest on average.
 
-**Use it with a frontier model.** Freehand leaves the decisions to the model, so it pays off when the model can make
+**Use it with a frontier model.** Tenku leaves the decisions to the model, so it pays off when the model can make
 them well: with weaker models, traditional harnesses still do better ([Results](#results)).
 
 [Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Architecture](docs/architecture.md) ·
 [Usage](docs/usage.md) · [Configuration](docs/config.md) · [Gateways](docs/gateway.md) ·
 [Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
 
-> Alpha. **Freehand has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
+> Alpha. **Tenku has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
 > container or VM for code you do not trust ([how](docs/container.md)), and read the
 > [security model](docs/security.md).
 
@@ -40,28 +35,28 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
-Supported platforms: **macOS and Linux**, including Linux under WSL2. Freehand is a terminal program only.
+Supported platforms: **macOS and Linux**, including Linux under WSL2. Tenku is a terminal program only.
 
 Install the command from your checkout with [uv](https://docs.astral.sh/uv/), editable, so that a `git pull` or an
 edit in the checkout is what the command runs:
 
 ```bash
-cd ~/Projects/freehand
+cd /path/to/tenku
 uv tool install --python 3.12 -e .
 ```
 
-To work on Freehand itself, see [Development](#development).
+To work on Tenku itself, see [Development](#development).
 
 ## Quick start
 
 ### Terminal
 
 ```bash
-freehand login            # Continue with ChatGPT (Plus or Pro); or an API key: freehand login openai | anthropic
+tenku login            # Continue with ChatGPT (Plus or Pro); or an API key: tenku login openai | anthropic
 cd your/project
-freehand                  # interactive session in this directory
-freehand -c               # continue the last session here
-freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
+tenku                  # interactive session in this directory
+tenku -c               # continue the last session here
+tenku -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
 ```
 
 Every command, key, slash command and setting is in [docs/usage.md](docs/usage.md) and
@@ -74,15 +69,15 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 The Bitter Lesson holds that knowledge built into AI systems helps at first and is eventually outgrown by general
 methods. Mainstream harnesses build in a great deal: prompts prescribe how to approach a task, tool suites and
 timeouts fix how to act, and threshold compaction decides what to remember, all before the model has seen the task.
-For weaker models these presets are a crutch; for frontier models they become a cage. Freehand follows one rule:
+For weaker models these presets are a crutch; for frontier models they become a cage. Tenku follows one rule:
 **give the model a shell, its own memory, and a meter, and let it decide everything else.**
 
 <p align="center">
   <img src="docs/assets/harness-overview.png" width="900"
-       alt="Mainstream harnesses (Codex, Claude Code, Gemini CLI, OpenCode, Pi) give the model detailed instructions, 20+ preset tools, runtime reminders and auto-compaction at a fixed threshold. Freehand gives it a runtime description of about 200 words and one bash tool with model-set timeouts, and the model prunes its own history.">
+       alt="Mainstream harnesses (Codex, Claude Code, Gemini CLI, OpenCode, Pi) give the model detailed instructions, 20+ preset tools, runtime reminders and auto-compaction at a fixed threshold. Tenku gives it a runtime description of about 200 words and one bash tool with model-set timeouts, and the model prunes its own history.">
 </p>
 
-| Decision | Typical harness | Freehand |
+| Decision | Typical harness | Tenku |
 |---|---|---|
 | How to approach the task (strategy) | rules, workflows and reminders in a long system prompt | a purely descriptive runtime prompt, with no rules |
 | What tools to use (execution) | dozens of pre-designed tools | one `bash` tool, from which the model builds what the task needs |
@@ -96,6 +91,8 @@ The model-facing side stays this small on purpose. The human-facing side is a te
 interrupt, sessions and resume, per-turn undo, model switching, cost and context display, and HTML export.
 
 ## Results
+
+These are upstream Freehand's results from the paper; Tenku runs the same agent loop and prompt.
 
 Across 11 settings (five benchmarks with GPT-6-astra, Claude Opus 5.5 and Gemini 4 Carbon), Freehand had the highest
 score and the lowest cost in every one, and the shortest mean time per task. Against the first-party harnesses it
@@ -123,35 +120,35 @@ With lower-tier models the order reverses. On Terminal-Bench 4 the first-party h
 serve you better.
 
 The other baselines, ablations and analysis are in the paper; [docs/benchmarks.md](docs/benchmarks.md) shows how to
-run the benchmarks with Freehand.
+run the benchmarks with Tenku.
 
 ## Models and providers
 
 | Provider | How to sign in |
 |---|---|
-| OpenAI (default) | `freehand login`, with a ChatGPT Plus or Pro plan, or `freehand login openai` with an API key |
-| Anthropic | `freehand login anthropic`, then `freehand --provider anthropic` |
-| Any OpenAI-compatible Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
+| OpenAI (default) | `tenku login`, with a ChatGPT Plus or Pro plan, or `tenku login openai` with an API key |
+| Anthropic | `tenku login anthropic`, then `tenku --provider anthropic` |
+| Any OpenAI-compatible Chat Completions API | `tenku --provider openai-chat --api-base <url> --api-key-env <VAR>` |
 | A gateway such as LiteLLM, for GPT, Claude and Gemini behind one key | [docs/gateway.md](docs/gateway.md) |
 
 `/model` switches the model, and the provider with it, in a running session.
 
 ## Security
 
-Freehand is a local tool that acts with your permissions. It has no sandbox and no approval prompt: you draw the
-boundary around Freehand, and inside it every decision is the model's.
+Tenku is a local tool that acts with your permissions. It has no sandbox and no approval prompt: you draw the
+boundary around Tenku, and inside it every decision is the model's.
 
 - Commands run as you, with your files, network, credentials and environment variables.
 - For code you do not trust, use a container or VM: [docs/container.md](docs/container.md).
 - Repository content is untrusted input. `AGENTS.md` and project skills load only in folders you have trusted.
-- No telemetry. Freehand talks only to the model service and MCP servers you configure.
+- No telemetry. Tenku talks only to the model service and MCP servers you configure.
 
 The full model, including undo and local files, is in [docs/security.md](docs/security.md).
 
 ## Development
 
 ```bash
-cd ~/Projects/freehand
+cd /path/to/tenku
 uv sync --extra dev
 uv run pyflakes src tests      # must print nothing
 uv run pytest -q               # offline, against scripted fake model APIs
@@ -162,7 +159,7 @@ change (for you and for coding agents) are in [AGENTS.md](AGENTS.md).
 
 ## Citation
 
-Freehand comes from this paper; cite it for the design and the benchmark results:
+Tenku is a fork of Freehand, which comes from this paper; cite it for the design and the benchmark results:
 
 ```bibtex
 @article{zeng2026freehand,

@@ -10,7 +10,7 @@ import pytest
 
 from fakes import FakeResponses, call, load_runtime, make_session, say, transcript
 from fake_providers import FakeAnthropic, FakeChat, text as anthropic_text
-from freehand.runtime import compaction as c, providers
+from tenku.runtime import compaction as c, providers
 
 
 def user(text):
@@ -217,7 +217,7 @@ def test_concurrent_transcript_edit_wins(tmp_path):
 
 def test_runtime_stays_python39_compatible():
     for name in ("agent.py", "compaction.py"):
-        path = Path(__file__).parents[1] / "src" / "freehand" / "runtime" / name
+        path = Path(__file__).parents[1] / "src" / "tenku" / "runtime" / name
         ast.parse(path.read_text(), feature_version=(3, 9))
 
 
@@ -334,7 +334,7 @@ def test_parallel_tool_calls_cannot_be_cut_between_results(provider):
 
 
 def test_compaction_notifications_survive_html_export(tmp_path):
-    from freehand import export, ui
+    from tenku import export, ui
     server = FakeResponses([[say("checkpoint")], [say("finished")]])
     try:
         a, _ = agent(tmp_path, server.url)
@@ -347,7 +347,7 @@ def test_compaction_notifications_survive_html_export(tmp_path):
 
 def test_headless_events_and_main_request_baseline_follow_compaction(tmp_path):
     import io
-    from freehand.ui import JsonEvents
+    from tenku.ui import JsonEvents
     server = FakeResponses([[say("checkpoint")], [say("finished")]])
     try:
         a, _ = agent(tmp_path, server.url)

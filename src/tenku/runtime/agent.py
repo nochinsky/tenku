@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Freehand runtime: one ReAct loop; the model decides everything else, including what stays in its context.
+"""Tenku runtime: one ReAct loop; the model decides everything else, including what stays in its context.
 
-A run lives in a session directory, $FREEHAND_SESSION (default /freehand). Only transcript edits are adopted at run
+A run lives in a session directory, $TENKU_SESSION (default /tenku). Only transcript edits are adopted at run
 time:
 
   prompt.md         system prompt; loaded once at startup
@@ -50,7 +50,7 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-try:                                   # imported as freehand.runtime.agent
+try:                                   # imported as tenku.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
     from . import compaction as _compaction
@@ -70,7 +70,7 @@ StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamIn
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 
 VERSION = "0.1.0"
-H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
+H = Path(os.environ.get("TENKU_SESSION", "/tenku"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
 CONNECTION_RETRY_DELAY_S = 5.0
@@ -160,7 +160,7 @@ PRICING: dict[str, dict[str, Any]] = {
 
 
 def cached_pricing(model: str) -> dict[str, Any] | None:
-    """Per-token pricing from models.json (populated by `freehand models --sync`), when not in PRICING."""
+    """Per-token pricing from models.json (populated by `tenku models --sync`), when not in PRICING."""
     try:
         data = json.loads((_auth.home() / "models.json").read_text(encoding="utf-8"))
         models = data.get("models") if isinstance(data, dict) else None
@@ -228,7 +228,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
         "provider": "openai-responses | anthropic | openai-chat: the API, and the native format of transcript.json",
         "api_key_env": "environment variable holding the API key; unset = no key (e.g. behind a proxy)",
-        "auth": "auto | chatgpt | api_key | none: auto uses the ChatGPT sign-in (`freehand login`) when there is one, "
+        "auth": "auto | chatgpt | api_key | none: auto uses the ChatGPT sign-in (`tenku login`) when there is one, "
                 "otherwise the API key from api_key_env, otherwise no Authorization header",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
@@ -639,7 +639,7 @@ class Cancelled(Exception):
 
 
 class SessionBusy(RuntimeError):
-    """Another Freehand process is currently running a turn in this session directory."""
+    """Another Tenku process is currently running a turn in this session directory."""
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
@@ -711,7 +711,7 @@ class Agent:
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
-        self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
+        self.login_hint = "`tenku login`"          # how the person signs in again where they are (ui: /login)
         try:
             self.user = getpass.getuser()
         except Exception:  # noqa: BLE001
@@ -1005,7 +1005,7 @@ class Agent:
                      images_after=i1, viewed=viewed)
 
     def sync(self) -> bool:
-        """Between turns: take up what another Freehand process did with this session since this one last saved it
+        """Between turns: take up what another Tenku process did with this session since this one last saved it
         (two terminals may have it open). That process saved its transcript and, with it, its hash in
         meta.json; a person's edit of transcript.json leaves meta.json as it was, and is taken up as an edit."""
         disk = read_json(self.state_dir / "meta.json", None)
@@ -1454,7 +1454,7 @@ class Agent:
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
-        env["FREEHAND_SESSION"] = str(self.h)
+        env["TENKU_SESSION"] = str(self.h)
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
@@ -1530,7 +1530,7 @@ class Agent:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
+                raise SessionBusy(f"session {self.h.name} is already running in another Tenku process") from None
             try:
                 yield
             finally:
@@ -1705,7 +1705,7 @@ class Agent:
                     self.save_meta()
                     continue
                 if exc.code == USAGE_LIMIT_CODE:
-                    return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
+                    return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Tenku's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
                 if exc.code == "context_length_exceeded" or re.search(
                         r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds",

@@ -5,7 +5,7 @@ import json
 from http.server import BaseHTTPRequestHandler
 
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
-from freehand import session, ui
+from tenku import session, ui
 from test_runtime import serve
 
 
@@ -87,6 +87,6 @@ def test_every_current_claude_model_through_a_gateway_has_its_window():
 
 def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     # The two tables are kept by hand; a model in one and not the other showed no cost (sonnet-4-6 did)
-    from freehand.runtime import agent
+    from tenku.runtime import agent
     missing = [m for m in session.CONTEXT_WINDOWS if m.startswith(("claude-", "gpt-")) and m not in agent.PRICING]
     assert not missing, missing

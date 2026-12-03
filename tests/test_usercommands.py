@@ -1,18 +1,18 @@
 """Slash commands that are messages: the person's own, the project's (when trusted), skills, /init and /review."""
 from __future__ import annotations
 
-from freehand import usercommands
-from freehand.runtime import auth
+from tenku import usercommands
+from tenku.runtime import auth
 
 
-def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_arguments(tmp_path, isolated_home):
+def test_commands_come_from_files_skills_and_tenku_and_expand_with_their_arguments(tmp_path, isolated_home):
     mine = auth.home() / "commands"
     mine.mkdir(parents=True)
     (mine / "fix-issue.md").write_text("---\ndescription: fix a GitHub issue\n---\nFix issue $ARGUMENTS, with a test.")
     (mine / "Bad Name.md").write_text("ignored")
     project = tmp_path / "proj"
-    (project / ".freehand" / "commands").mkdir(parents=True)
-    (project / ".freehand" / "commands" / "fix-issue.md").write_text("# The project's own\nFix it the project's way.")
+    (project / ".tenku" / "commands").mkdir(parents=True)
+    (project / ".tenku" / "commands" / "fix-issue.md").write_text("# The project's own\nFix it the project's way.")
     (project / ".agents" / "skills" / "deploy").mkdir(parents=True)
     (project / ".agents" / "skills" / "deploy" / "SKILL.md").write_text(
         "---\nname: deploy\ndescription: ship it\n---\nsteps")

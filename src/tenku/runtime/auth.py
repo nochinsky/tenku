@@ -5,7 +5,7 @@ The first sign-in registers this app with `client_id=dynamic_agent_client`; Open
 the user and workspace, which every later sign-in and refresh uses. The access token is a Bearer token for the normal
 `api.openai.com/v1/responses` endpoint and draws on the user's ChatGPT plan usage.
 
-Credentials live in $FREEHAND_HOME/auth.json (default ~/.freehand), written atomically with mode 0600. Tokens are never
+Credentials live in $TENKU_HOME/auth.json (default ~/.tenku), written atomically with mode 0600. Tokens are never
 logged or printed. Standard library only, Python 3.9+.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ try:
 except ImportError:  # Windows: refreshes are not serialized across processes
     fcntl = None  # type: ignore[assignment]
 
-AGENT_NAME = "Freehand"
+AGENT_NAME = "Tenku"
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
 RESOURCE = "https://api.openai.com/v1"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
@@ -50,15 +50,15 @@ class AuthError(Exception):
 
 
 class NeedLogin(AuthError):
-    """No usable credentials: the user has to run `freehand login`."""
+    """No usable credentials: the user has to run `tenku login`."""
 
 
 def home() -> Path:
-    return Path(os.environ.get("FREEHAND_HOME") or (Path.home() / ".freehand"))
+    return Path(os.environ.get("TENKU_HOME") or (Path.home() / ".tenku"))
 
 
 def auth_base() -> str:
-    return (os.environ.get("FREEHAND_AUTH_BASE") or "https://auth.openai.com").rstrip("/")
+    return (os.environ.get("TENKU_AUTH_BASE") or "https://auth.openai.com").rstrip("/")
 
 
 def b64url(data: bytes) -> str:
@@ -155,7 +155,7 @@ class Store:
         return bool(acct and acct.get("refresh_token") and acct.get("plan_usage"))
 
     def api_keys(self) -> dict[str, str]:
-        """API keys saved with `freehand login <provider>`, each under the name of the environment variable it
+        """API keys saved with `tenku login <provider>`, each under the name of the environment variable it
         stands in for (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...)."""
         try:
             keys = self.load().get("api_keys")
@@ -195,7 +195,7 @@ class Store:
         """A valid access token for the active account, refreshing it when it is near expiry (or when forced)."""
         acct = self.active()
         if not acct or not acct.get("refresh_token"):
-            raise NeedLogin("not signed in with ChatGPT; run `freehand login`")
+            raise NeedLogin("not signed in with ChatGPT; run `tenku login`")
         if not force_refresh and float(acct.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time():
             return acct["access_token"]
         seen = acct.get("access_token")
@@ -203,7 +203,7 @@ class Store:
             data = self.load()                       # another process may have refreshed while we waited
             acct = data["accounts"].get(data["active"]) if data["active"] else None
             if not acct or not acct.get("refresh_token"):
-                raise NeedLogin("not signed in with ChatGPT; run `freehand login`")
+                raise NeedLogin("not signed in with ChatGPT; run `tenku login`")
             fresh = float(acct.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time()
             if fresh and (not force_refresh or acct.get("access_token") != seen):
                 return acct["access_token"]
@@ -216,7 +216,7 @@ class Store:
                 if code in TERMINAL_REFRESH_ERRORS:
                     _clear_tokens(acct)
                     self.save(data)
-                    raise NeedLogin(f"the ChatGPT sign-in is no longer valid ({code}); run `freehand login`") from None
+                    raise NeedLogin(f"the ChatGPT sign-in is no longer valid ({code}); run `tenku login`") from None
                 raise AuthError(f"token refresh failed (HTTP {exc.code}, {code or 'no error code'})") from None
             except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
                 raise AuthError(f"token refresh failed ({exc.__class__.__name__})") from None
@@ -258,7 +258,7 @@ class _Callback:
                 pass
 
             def _page(self, status: int, text: str) -> None:
-                body = (f"<!doctype html><meta charset=utf-8><title>Freehand</title>"
+                body = (f"<!doctype html><meta charset=utf-8><title>Tenku</title>"
                         f"<body style='font-family:system-ui;padding:3em'><p>{text}</p></body>").encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -273,7 +273,7 @@ class _Callback:
                     return
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 if q.get("state") != cb.state:              # validate state before anything else
-                    self._page(400, "This sign-in link does not match the pending Freehand sign-in.")
+                    self._page(400, "This sign-in link does not match the pending Tenku sign-in.")
                     return
                 if q.get("error"):
                     self._page(400, "ChatGPT was not connected. You can close this window.")
@@ -369,12 +369,12 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
             "code_verifier": verifier, "redirect_uri": cb.redirect_uri, "resource": RESOURCE})
     except urllib.error.HTTPError as exc:
         code = error_code(exc.read().decode("utf-8", "replace"))
-        raise AuthError(f"code exchange failed (HTTP {exc.code}, {code or 'no error code'}); run `freehand login` again") from None
+        raise AuthError(f"code exchange failed (HTTP {exc.code}, {code or 'no error code'}); run `tenku login` again") from None
     if not token.get("id_token"):
         raise AuthError("token response did not contain an ID token")
     claims = check_id_token(token["id_token"], issued, nonce)
     if reauth and existing.get("subject") and claims["sub"] != existing["subject"]:
-        raise AuthError("signed in as a different account; use `freehand login --new-account` to add it")
+        raise AuthError("signed in as a different account; use `tenku login --new-account` to add it")
     data = store.load()
     acct = data["accounts"].get(claims["sub"]) or {}
     first = not acct.get("client_id")

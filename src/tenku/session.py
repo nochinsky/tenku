@@ -1,6 +1,6 @@
 """Sessions on disk, user settings, and the context the first message carries (environment, AGENTS.md).
 
-A session is a runtime directory under $FREEHAND_HOME/sessions/<id>/ with the runtime's usual layout (prompt.md,
+A session is a runtime directory under $TENKU_HOME/sessions/<id>/ with the runtime's usual layout (prompt.md,
 config.json, transcript.json, log/, .state/) plus session.json (cwd, created, mode).
 """
 from __future__ import annotations
@@ -21,8 +21,8 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from freehand.runtime import auth, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from tenku.runtime import auth, providers
+from tenku.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -40,7 +40,7 @@ PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra"
                      "max_output_tokens", "model_options")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
-# Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
+# Built-in service presets for `tenku login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
     "openai": {"label": "OpenAI", "provider": providers.RESPONSES, "api_key_env": "OPENAI_API_KEY"},
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
@@ -131,7 +131,7 @@ def read_settings() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise SettingsError(f"{path} must hold a JSON object ({{...}}), not {type(data).__name__}. Fix it, or move "
                             "the file away to start from the defaults.")
-    from freehand.runtime.compaction import validate
+    from tenku.runtime.compaction import validate
     try:
         validate(data.get("compaction"))
     except ValueError as exc:
@@ -173,7 +173,7 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def _settings_lock() -> Iterator[None]:
-    """Serialize config.json / models.json read-modify-write across concurrent Freehand processes."""
+    """Serialize config.json / models.json read-modify-write across concurrent Tenku processes."""
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
@@ -242,7 +242,7 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
         if config.get("gateway") != data.get("gateway"):
             return
         if not config.get("gateway"):
-            from freehand.connections import identity
+            from tenku.connections import identity
             if identity(config) != identity(data):
                 return
         data[key] = value
@@ -253,7 +253,7 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
 def set_default_provider(name: str, extra: dict[str, Any] | None = None) -> list[str]:
     """Make *name* the provider of new sessions (with optional preset keys like api_base / api_key_env / model).
     Prior connections are retained as profiles; removed active keys are returned for the CLI notice."""
-    from freehand import connections
+    from tenku import connections
     with _settings_lock():
         data = read_settings()
         updated, dropped = connections.switch_provider(data, name, extra or {})
@@ -277,14 +277,14 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     if mode in ("auto", "api_key") and providers.api_key(env):
         return None
     if name == providers.ANTHROPIC:
-        return (f"No Anthropic API key. Save one with `freehand login anthropic`, or set {env}.\n"
+        return (f"No Anthropic API key. Save one with `tenku login anthropic`, or set {env}.\n"
                 "(Claude subscriptions cannot be used; Claude models need an API key.)")
     if mode == "chatgpt":
-        return "Not signed in with ChatGPT. Run `freehand login`."
-    return ("Not signed in. One of these sets Freehand up:\n"
-            "  freehand login             sign in with ChatGPT (uses your Plus or Pro plan)\n"
-            f"  freehand login openai      save an OpenAI API key (or set {env})\n"
-            "  freehand login anthropic   save an Anthropic API key and use Claude models")
+        return "Not signed in with ChatGPT. Run `tenku login`."
+    return ("Not signed in. One of these sets Tenku up:\n"
+            "  tenku login             sign in with ChatGPT (uses your Plus or Pro plan)\n"
+            f"  tenku login openai      save an OpenAI API key (or set {env})\n"
+            "  tenku login anthropic   save an Anthropic API key and use Claude models")
 
 
 def models_cache() -> dict[str, Any]:
@@ -296,7 +296,7 @@ def models_cache() -> dict[str, Any]:
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES) -> list[dict[str, Any]]:
-    """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
+    """Fetch the model list with its metadata (context windows) and cache it in $TENKU_HOME/models.json."""
     if provider == providers.ANTHROPIC:
         client = providers.anthropic_client(token, api_base, max_retries=1)
         models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
@@ -514,7 +514,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     are the files in the folder: both sessions work on them. (/fork in the terminal, `--resume ID --fork`.)"""
     import shutil
 
-    from freehand.runtime.agent import Agent
+    from tenku.runtime.agent import Agent
     if items is None:
         try:
             items = json.loads((d / "transcript.json").read_text(encoding="utf-8"))["items"]
@@ -561,7 +561,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 
 
 def trash(d: Path) -> Path:
-    """Take a session out of every list by moving it to trash/ under Freehand's home:
+    """Take a session out of every list by moving it to trash/ under Tenku's home:
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
     import fcntl
     import shutil
@@ -571,7 +571,7 @@ def trash(d: Path) -> Path:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                raise RuntimeError("the model is working in that session in another Tenku; stop it there "
                                    "first") from None
             fcntl.flock(f, fcntl.LOCK_UN)
     target = auth.home() / "trash" / d.name
@@ -604,8 +604,8 @@ def auto_title(d: Path) -> str | None:
     The model of the session never sees this call, and its tokens are not in the session's cost."""
     import tempfile
 
-    from freehand import export
-    from freehand.runtime.agent import Agent
+    from tenku import export
+    from tenku.runtime.agent import Agent
     if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
         return None
     entries = list(export.timeline(d))
@@ -614,7 +614,7 @@ def auto_title(d: Path) -> str | None:
     if not asked:
         return None
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
+    with tempfile.TemporaryDirectory(prefix="tenku-title-") as td:
         h = Path(td) / "title"
         h.mkdir()
         cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
@@ -656,10 +656,10 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     except (FileNotFoundError, ValueError):
         pass
     out = [f"# {s.get('title') or d.name}", "",
-           f"Freehand session `{d.name}` · {s.get('cwd')} · {cfg.get('provider', 'openai-responses')} "
+           f"Tenku session `{d.name}` · {s.get('cwd')} · {cfg.get('provider', 'openai-responses')} "
            f"{cfg.get('model')} · started {s.get('created')}", ""]
     fence = "````"
-    from freehand import export
+    from tenku import export
     known = export._known_calls(d)
     try:
         lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
@@ -700,11 +700,11 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             status = "killed (timeout)" if ev.get("killed") else f"exit {ev.get('exit_code')}"
             out += [*body, f"[{status}, {ev.get('duration_s')}s]", fence, ""]
         elif kind == "transcript_edit" and ev.get("viewed"):
-            from freehand.ui import viewed_note
+            from tenku.ui import viewed_note
             out += [f"> ◉ The model viewed {viewed_note(ev['viewed'])}", ""]
         elif kind == "transcript_edit":
             who = "You edited" if ev.get("when") == "between turns" else "The model edited"
-            from freehand.ui import edit_note
+            from tenku.ui import edit_note
             note = edit_note({**ev, "before": ev.get("items_before"), "after": ev.get("items_after")})
             out += [f"> ↺ {who} the context: {note}", ""]
         elif kind == "interrupt":
@@ -729,7 +729,7 @@ def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #
-# Git run by Freehand itself in a folder nobody has looked at yet: a repository's own .git/config can name a command
+# Git run by Tenku itself in a folder nobody has looked at yet: a repository's own .git/config can name a command
 # (core.fsmonitor) that `git ls-files` or `git status` would run, so opening a folder would run code from it.
 GIT = ("git", "-c", "core.fsmonitor=false")
 
@@ -792,7 +792,7 @@ def environment(cwd: Path) -> str:
 
 
 def user_file() -> Path | None:
-    """The person's own instructions for every session: AGENTS.md in $FREEHAND_HOME."""
+    """The person's own instructions for every session: AGENTS.md in $TENKU_HOME."""
     f = auth.home() / "AGENTS.md"
     return f if f.is_file() else None
 
@@ -825,7 +825,7 @@ def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
-            dirs += [base / ".agents" / "skills", base / ".freehand" / "skills"]
+            dirs += [base / ".agents" / "skills", base / ".tenku" / "skills"]
     return dirs
 
 
@@ -863,7 +863,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
         rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
-    from freehand import mcp
+    from tenku import mcp
     names = list(mcp.servers(load_settings()))
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
@@ -871,12 +871,12 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
 
 
 def own_command() -> str:
-    """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
+    """How a command the model runs reaches this Tenku: `tenku` when that name on PATH is this installation,
     else this interpreter (a source checkout, or a PATH without the installation's directory)."""
     import shlex
     import shutil
     import sys
-    found = shutil.which("freehand")
+    found = shutil.which("tenku")
     if found and Path(found).resolve().parent == Path(sys.executable).parent:
-        return "freehand"
-    return f"{shlex.quote(sys.executable)} -m freehand"
+        return "tenku"
+    return f"{shlex.quote(sys.executable)} -m tenku"

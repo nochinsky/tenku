@@ -6,7 +6,7 @@ import pytest
 from fake_providers import FakeAnthropic, FakeChat, text, tool_use
 from fakes import FakeResponses, call, say
 from test_progress_updates import agent
-from freehand.runtime.agent import tool_specs
+from tenku.runtime.agent import tool_specs
 
 
 def test_tool_protocol_always_requires_description_and_returns_fresh_specs():

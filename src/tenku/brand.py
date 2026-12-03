@@ -9,7 +9,7 @@ from __future__ import annotations
 from rich.style import Style
 from rich.text import Text
 
-from freehand import meter
+from tenku import meter
 
 MARK = ["   ⢰⠋⢳",
         "   ⢸ ⡼",
@@ -25,8 +25,8 @@ ALONG = ["   eca",
          " tvv",
          " ro"]
 WIDTH = max(len(row) for row in MARK)
-NAME = "Freehand"
-SLOGAN = "Give the model a freehand!"
+NAME = "Tenku"
+SLOGAN = "Give the model the open sky."
 _SCALE = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 

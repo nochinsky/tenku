@@ -1,11 +1,11 @@
-# How Freehand works
+# How Tenku works
 
 A map of the code for whoever changes it next. Read it with the module docstrings: each module opens with a precise
 description of what it owns, and this page links them into one picture.
 
 ## The idea in one paragraph
 
-The model gets a ~200-word system prompt (`src/freehand/prompt.md`), **one tool (`bash`)**, and a file it may edit:
+The model gets a ~200-word system prompt (`src/tenku/prompt.md`), **one tool (`bash`)**, and a file it may edit:
 `transcript.json`, its own context. After every turn the harness appends one status line (turn, context size,
 tokens, cost, time). Everything else — planning, reading files, deciding what to forget — is left to the model. The
 human side (terminal UI, sessions, undo, export, providers) can be as rich as you like; the model side stays this
@@ -27,7 +27,7 @@ cli.py ──────────── argument parsing, subcommands (login
   │    ├─ meter.py, brand.py, style.py   context bar animation, logo, colour palettes
   │    └─ inputs.py  @file and / completion, images in messages, `!command`
   │
-  ├─ session.py ─── sessions on disk, ~/.freehand/config.json, trust, first-message context (AGENTS.md, skills)
+  ├─ session.py ─── sessions on disk, ~/.tenku/config.json, trust, first-message context (AGENTS.md, skills)
   ├─ snapshots.py ─ per-turn git snapshots of the working folder → /undo, /diff
   ├─ export.py ──── history from the journal → resume replay, HTML/Markdown export
   ├─ hooks.py, usercommands.py, mcp.py, connections.py, stats.py
@@ -35,7 +35,7 @@ cli.py ──────────── argument parsing, subcommands (login
   └─ runtime/ ───── the agent itself (standard library only, Python 3.9+)
        agent.py       Agent: the loop, tool execution, transcript adoption, retries, accounting
        providers.py   Responses / Chat / Anthropic: transcript format + HTTP/SSE per API
-       auth.py        ChatGPT sign-in (OAuth) and stored API keys (~/.freehand/auth.json)
+       auth.py        ChatGPT sign-in (OAuth) and stored API keys (~/.tenku/auth.json)
        wsclient.py    WebSocket mode of the Responses API (mid-turn steering)
        calltrace.py   lossless record of every request/response, outside the model's reach
        compaction.py  opt-in rolling summaries (off by default)
@@ -50,11 +50,11 @@ packages (CI's `runtime-python39` job checks this), or drop the rule together wi
 
 ## A session on disk
 
-`session.create()` makes `~/.freehand/sessions/<id>/` (`$FREEHAND_HOME` moves `~/.freehand`):
+`session.create()` makes `~/.tenku/sessions/<id>/` (`$TENKU_HOME` moves `~/.tenku`):
 
 ```
-prompt.md          system prompt, copied from src/freehand/prompt.md (+ INTERACTIVE_NOTE for interactive sessions)
-config.json        this session's settings (DEFAULT_CONFIG in runtime/agent.py, overlaid by ~/.freehand/config.json)
+prompt.md          system prompt, copied from src/tenku/prompt.md (+ INTERACTIVE_NOTE for interactive sessions)
+config.json        this session's settings (DEFAULT_CONFIG in runtime/agent.py, overlaid by ~/.tenku/config.json)
 session.json       cwd, created, interactive, title
 transcript.json    the model's context, in the provider's native format; the model may rewrite it
 task.md            headless runs only: the task
@@ -63,7 +63,7 @@ log/               journal.jsonl (every event, including what the model later cu
 images/, snapshots.json   attached images; this session's checkpoints in the folder's snapshot repo
 ```
 
-Shared state under `~/.freehand/`: `config.json` (settings), `auth.json` (credentials, 0600), `snapshots/` (one
+Shared state under `~/.tenku/`: `config.json` (settings), `auth.json` (credentials, 0600), `snapshots/` (one
 private git repo per working folder), `trace/` (call traces), `trash/` (deleted sessions), `models.json` (catalog
 cache).
 
@@ -93,7 +93,7 @@ Entry points: `Agent.run()` (headless, `task.md`), `Agent.submit(text)` (interac
 transcript stays in each API's own format, so what the model edits is exactly what is sent. The interface the loop
 uses is listed in the module docstring (`user`, `note`, `tool_result`, `digest`, `open_calls`, `pair_calls`,
 `strip_images`, `strip_reasoning`, `send`). Anthropic uses the official SDK; the other two are plain HTTP + SSE.
-Service presets for `freehand login <service>` (OpenRouter, Gemini, DeepSeek, …) are `SERVICES` in `session.py`;
+Service presets for `tenku login <service>` (OpenRouter, Gemini, DeepSeek, …) are `SERVICES` in `session.py`;
 most are the `Chat` provider with a different `api_base`.
 
 ## Interactive session (ui.py)
@@ -108,7 +108,7 @@ steers (`Agent.queue_message`, `steered`).
 | To… | Change | Also |
 |---|---|---|
 | add a slash command | `COMMAND_GROUPS` + a branch in `Interactive.command` (ui.py) | `docs/usage.md`; `test_terminal.py` checks every command is documented |
-| add a `freehand <subcommand>` | `cmd_*` function + `sub.add_parser` in `cli.main` | `docs/usage.md` |
+| add a `tenku <subcommand>` | `cmd_*` function + `sub.add_parser` in `cli.main` | `docs/usage.md` |
 | add a setting | `DEFAULT_CONFIG` and its `"_doc"` entry (runtime/agent.py); `USER_SETTINGS` (session.py) if it may be set globally | `docs/config.md` |
 | add a provider / API | a class in `runtime/providers.py` implementing the interface, registered in `PROVIDERS` | fake server in `tests/fake_providers.py`, `test_provider_conformance.py` |
 | add a service preset | `SERVICES` in `session.py` | `docs/config.md` |
@@ -121,7 +121,7 @@ steers (`Agent.queue_message`, `steered`).
 `uv run pytest -q` runs offline in ~2.5 minutes. Model APIs are faked: `tests/fakes.py` (`FakeResponses`, `say`,
 `call`, `Stalls`) and `tests/fake_providers.py` script replies; `tests/repl_driver.py` (`Driver`) drives the real
 interactive UI in a pseudo-terminal. Every change in behaviour comes with a test; no test calls a real API.
-`freehand check` is the live smoke test against a real provider, when you want one.
+`tenku check` is the live smoke test against a real provider, when you want one.
 
 ## Known loose ends
 

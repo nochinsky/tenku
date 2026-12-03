@@ -1,6 +1,6 @@
 """Per-turn snapshots of the working directory, for /undo.
 
-Every folder worked in has one private git repository under ~/.freehand/snapshots/, shared by all its sessions: its
+Every folder worked in has one private git repository under ~/.tenku/snapshots/, shared by all its sessions: its
 work tree is the folder, and before every turn the current files are committed there; /undo compares that
 checkpoint with the files now and restores what the turn changed. A session only keeps the list of its own
 checkpoints (snapshots.json), so a second session in a folder adds what changed, not another copy of everything.
@@ -30,7 +30,7 @@ ALWAYS_LEFT_OUT = ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", 
                    ".ruff_cache/", ".tox/", ".DS_Store"]
 # The project's own .git/config is read by rev-parse here, and core.fsmonitor there would run a command it names.
 GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false")   # paths as they are: 说明.md, not "\350…"
-IDENTITY = ["-c", "user.name=freehand", "-c", "user.email=freehand@localhost", "-c", "commit.gpgsign=false"]
+IDENTITY = ["-c", "user.name=tenku", "-c", "user.email=tenku@localhost", "-c", "commit.gpgsign=false"]
 
 
 class SnapshotError(Exception):
@@ -40,10 +40,10 @@ class SnapshotError(Exception):
 def store_for(workdir: Path) -> Path:
     """The folder's snapshot repository, shared by every session that works in it."""
     try:
-        from freehand.runtime.auth import home
+        from tenku.runtime.auth import home
         root = home()
     except ImportError:                              # pragma: no cover  (the runtime copied without its package)
-        root = Path.home() / ".freehand"
+        root = Path.home() / ".tenku"
     key = hashlib.sha256(str(workdir.resolve()).encode("utf-8")).hexdigest()[:16]
     return root / "snapshots" / f"{workdir.resolve().name or 'root'}-{key}"
 
@@ -74,7 +74,7 @@ class Snapshots:
                     self._held -= 1
                 return
             self.git_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.git_dir / "freehand.lock", "a+") as f:
+            with open(self.git_dir / "tenku.lock", "a+") as f:
                 try:
                     import fcntl
                     fcntl.flock(f, fcntl.LOCK_EX)
@@ -171,7 +171,7 @@ class Snapshots:
                     then(commit)
                 finally:
                     done.set()
-        threading.Thread(target=run, name="freehand-snapshot", daemon=True).start()
+        threading.Thread(target=run, name="tenku-snapshot", daemon=True).start()
         return done
 
     def checkpoint(self, label: str) -> str | None:
