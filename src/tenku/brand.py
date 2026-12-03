@@ -1,8 +1,10 @@
-"""The logo in a terminal: the script f drawn as one thin stroke, the name beside it and the slogan under the name.
+"""The logo in a terminal: the sky dome drawn as one thin stroke, the name beside it and the slogan under the name.
 
-The mark is the centre line of the logo's ribbon (logo/script-f-sunset) plotted into braille cells, so it stays a
-light, hand-drawn line at any font size. The spectrum runs along the stroke as it does in the logo: from the left tip
-up over the loop, down the stem, round the lower loop and out to the right tip.
+Tenku is 天空, "the open sky". The mark is the horizon running in from the left, rising over the arc of the sky and
+running out to the right, plotted into braille cells so it stays a light, hand-drawn line at any font size. The
+spectrum runs along the stroke like a sunset into a clear sky: from the left end of the horizon, up over the dome
+and down to the right end (meter.spectrum). Drawn from a parametric curve; to redraw it, plot the new stroke into
+braille dots and give each cell its place along the stroke (0 at the start, z at the end) in ALONG.
 """
 from __future__ import annotations
 
@@ -11,19 +13,19 @@ from rich.text import Text
 
 from tenku import meter
 
-MARK = ["   ⢰⠋⢳",
-        "   ⢸ ⡼",
-        "   ⣼⠞⠁",
-        "⣠⠴⠚⣇⣠⠤⠖⠒⠂",
-        " ⡴⢋⡇",
-        " ⢧⡼"]
-# how far along the stroke each cell is: 0 the left tip, z the right one
-ALONG = ["   eca",
-         "   g 7",
-         "   i55",
-         "123wwxyzz",
-         " tvv",
-         " ro"]
+MARK = ["    ⣠⠖⠒⢦⡀",
+        "   ⡼⠁   ⠹⡄",
+        "  ⢸⠁     ⢹",
+        "  ⡏      ⠈⡇",
+        "  ⡇       ⡇",
+        "⠤⠤⠇       ⠧⠤"]
+# how far along the stroke each cell is: 0 the left end of the horizon, z the right one
+ALONG = ["    fhikl",
+         "   de   mn",
+         "  ab     p",
+         "  8      rs",
+         "  5       u",
+         "023       yz"]
 WIDTH = max(len(row) for row in MARK)
 NAME = "Tenku"
 SLOGAN = "Give the model the open sky."
@@ -31,7 +33,7 @@ _SCALE = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 
 def mark(p: dict[str, str]) -> list[Text]:
-    """The f, a row of the terminal per entry, each padded to WIDTH."""
+    """The sky dome, a row of the terminal per entry, each padded to WIDTH."""
     stops = meter.spectrum(p)
     rows = []
     for cells, along in zip(MARK, ALONG):

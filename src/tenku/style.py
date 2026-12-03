@@ -3,8 +3,8 @@
 Two palettes: dark (the default) and light. `"theme": "light"` in ~/.tenku/config.json (or /theme) picks one;
 without a setting the terminal is asked for its background colour (OSC 11), and COLORFGBG is the fallback.
 
-The roles follow the logo (logo/script-f-sunset), sparingly: its sunset spectrum is drawn once, on the f in the
-welcome; what a person acts on, the context bar and the working dot are violet; the shell's `$` and `!` are pink;
+The roles follow the logo, sparingly: its sunset spectrum is drawn once, on the sky dome in the
+welcome (brand.py); what a person acts on, the context bar and the working dot are violet; the shell's `$` and `!` are pink;
 green, red and amber mean ok, error and warning and nothing else. The rest is ink on paper, in greys.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _words(text: str):
 rich._wrap.words = _words
 
 def _with_spectrum(roles: dict[str, str], stops: str) -> dict[str, str]:
-    """A palette with the logo's ribbon in it as s1..s8, from its left tip to its right one (meter.spectrum)."""
+    """A palette with the logo's spectrum in it as s1..s8, from the stroke's start to its end (meter.spectrum)."""
     return {**roles, **{f"s{i}": c for i, c in enumerate(stops.split(), 1)}}
 
 

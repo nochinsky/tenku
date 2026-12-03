@@ -175,7 +175,7 @@ def ramp(stops: list[str], t: float) -> str:
 
 
 def spectrum(p: dict[str, str]) -> list[str]:
-    """The logo's spectrum in this palette, from the ribbon's left tip to its right one (drawn in brand.mark only)."""
+    """The logo's spectrum in this palette, from the stroke's start to its end (drawn in brand.mark only)."""
     return [p[f"s{i}"] for i in range(1, 9)]
 
 

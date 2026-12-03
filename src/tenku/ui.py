@@ -1479,7 +1479,7 @@ class Interactive:
         what a glance is for. A long folder keeps its end, which is what tells it apart."""
         cfg, plan = self.agent.cfg, plan_text(self.agent).split(" · Manage")[0].removeprefix("Using ")
         provider = str(cfg.get("provider") or "openai-responses")
-        drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the f needs braille, and some room
+        drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the mark needs braille, and some room
         room = c.width - (brand.WIDTH + 5 if drawn else 2) - 1
         parts = [str(cfg.get("model")), str(cfg.get("reasoning_effort"))]
         extra = ([provider] if provider != "openai-responses" else []) + [plan]

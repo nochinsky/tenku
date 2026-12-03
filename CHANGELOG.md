@@ -12,7 +12,9 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
 ### Changed
 - Renamed Freehand to Tenku: the command (`tenku`), the Python package and distribution (`tenku`), the home folder
   (`~/.tenku`), the environment variables (`TENKU_HOME`, `TENKU_SESSION`, ...) and the Harbor adapter
-  (`tenku.integrations.harbor:TenkuAgent`). The terminal logo still shows upstream's script "f".
+  (`tenku.integrations.harbor:TenkuAgent`).
+- A new terminal logo: the sky dome, one stroke from the horizon over the arc of the sky, in the sunset spectrum,
+  with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
 - Microsoft/upstream project boilerplate: translated READMEs, code of conduct, support and security policies, issue

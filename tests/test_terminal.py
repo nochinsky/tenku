@@ -104,14 +104,14 @@ def test_the_spectrum_is_for_the_mark_and_the_context_bar_is_one_calm_colour():
         assert {c.fg for c in half[:12]} == {p["accent"].lower()} and {c.fg for c in half[12:24]} == {p["rule"]}
 
 
-def test_the_welcome_is_the_logos_f_the_name_and_the_slogan(tmp_path, monkeypatch):
+def test_the_welcome_is_the_sky_dome_the_name_and_the_slogan(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-in-the-environment")
     app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
     buf = io.StringIO()
     app.print_banner(Console(file=buf, force_terminal=False, width=80))
     lines = buf.getvalue().splitlines()
     assert len(lines) == len(brand.MARK) and all(get_cwidth(line) <= 80 for line in lines)
-    assert all(mark in line for mark, line in zip(brand.MARK, lines))            # the f, a row each
+    assert all(mark in line for mark, line in zip(brand.MARK, lines))            # the dome, a row each
     assert "Tenku  v" in lines[1] and lines[2].endswith("Give the model the open sky.")
     assert "gpt-6.1-sol" in lines[4] and "sandbox" not in lines[4] and lines[5].strip()
     assert all(len(a) == len(b) and all((x == " ") == (y == " ") for x, y in zip(a, b))
@@ -120,8 +120,8 @@ def test_the_welcome_is_the_logos_f_the_name_and_the_slogan(tmp_path, monkeypatc
     quiet = brand.slogan(DARK)                                                   # grey and slanted: no rainbow text
     assert not quiet.spans and quiet.style.italic and quiet.style.color.triplet.hex == DARK["dim"].lower()
     mark = brand.mark(LIGHT)
-    assert mark[3].spans[0].style.color.triplet.hex == meter.ramp(meter.spectrum(LIGHT), 1 / 35)   # the left tip
-    assert mark[3].spans[-1].style.color.triplet.hex == LIGHT["s8"].lower()                         # the right one
+    assert mark[5].spans[0].style.color.triplet.hex == meter.ramp(meter.spectrum(LIGHT), 0)   # the horizon's left end
+    assert mark[5].spans[-1].style.color.triplet.hex == LIGHT["s8"].lower()                    # its right one
 
     narrow = io.StringIO()
     app.print_banner(Console(file=narrow, force_terminal=False, width=30))
