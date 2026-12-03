@@ -202,7 +202,6 @@ With `--json`, stdout carries one JSON object per line instead:
 | `tool_start` | `name`, `args` | before a tool runs |
 | `tool_end` | `name`, `result` | after it |
 | `context_edit` | counts before and after, `when` | the model (or you) edited the transcript |
-| `compaction_start`, `compaction`, `compaction_failed` | token estimates, archive path or error | optional auto-compaction |
 | `retry` | `reason`, `status`, `wait_s`, `attempt` | a failed model call is tried again (its streamed text is sent again) |
 | `result` | `status`, `summary`, `session`, `model`, `usage` | last |
 
@@ -271,10 +270,3 @@ a thought, a tool call) and continues in a new response that has your message, s
 first finishing what it was doing. A response that ends in a command is not continued by the service; your message
 then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
 `true` turns it on for a gateway that supports it; headless runs never use it.
-
-### Optional fixed-threshold context compaction
-
-By default, the model decides what to keep by editing its own transcript. To enable automatic rolling summaries,
-add a `compaction` object to `~/.tenku/config.json` for new sessions. Turning it off restores model-managed
-behavior for future requests; existing summaries remain. See [configuration](config.md#optional-context-compaction) for
-JSON settings, per-model overrides, archives, token estimates and the information that summaries may lose.

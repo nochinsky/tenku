@@ -17,6 +17,9 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
   with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
+- Opt-in context compaction (`runtime/compaction.py` and the `compaction` setting): the model manages its own
+  context by editing its transcript, and nothing summarizes it automatically. A full context ends the turn with
+  `context_full`; `/context`, `/new` or a model with a larger window go on from there.
 - The global instructions file `~/.tenku/AGENTS.md`: only a project's `AGENTS.md` files are loaded. Instructions
   for every session belong in the system prompt, `src/tenku/prompt.md`.
 - Automatic session titles (an extra, uncounted model call after a session's first exchange) and the

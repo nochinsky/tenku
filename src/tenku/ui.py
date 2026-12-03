@@ -112,13 +112,6 @@ NOT_VERBS = {"anything", "billing", "ceiling", "evening", "everything", "morning
              "spring", "string", "thing", "things"}
 
 
-def compaction_note(data: dict[str, Any]) -> str:
-    if data.get("error"):
-        return "Context compaction skipped: " + str(data["error"])
-    return (f"Context compacted: {int(data.get('tokens_before') or 0):,} → "
-            f"~{int(data.get('estimated_tokens_after') or 0):,} tokens; original transcript archived")
-
-
 def past_tense(title: str) -> str:
     """"Clarifying the task" -> "Clarified the task": a reasoning step's title once the step is over. Only a leading
     -ing word changes (and one joined to it by "and" or "or"); anything else is left as it is."""
@@ -798,11 +791,6 @@ class Renderer:
             self.tool_start(data["name"], data["args"])
         elif kind == "tool_end":
             self.tool_end(data["name"], data["args"], str(data["result"]))
-        elif kind == "compaction_start":
-            self.spinner.start("compacting context")
-        elif kind in ("compaction", "compaction_failed"):
-            self.notice(compaction_note(data), "warn" if data.get("error") else "dim")
-            self.spinner.start("thinking")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
@@ -1138,8 +1126,6 @@ class Renderer:
                     "images_before": entry.get("images_before"), "images_after": entry.get("images_after"),
                     "viewed": entry.get("viewed")}
             self.images_viewed(data) if data["viewed"] else self.context_edit(data)
-        elif k in ("compaction", "compaction_failed"):
-            self.notice(compaction_note(entry), "warn" if entry.get("error") else "dim")
         elif k == "interrupt":
             self.interrupted()
         elif k == "turn_end" and entry.get("status") not in (None, "replied", "done"):
@@ -1263,7 +1249,7 @@ class Interactive:
             self._said, self._said_at = "", len(self.agent.items)
         elif kind == "stream" and data.get("event") == "response.output_text.delta":
             self._said += (data.get("data") or {}).get("delta", "")
-        elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed"):
+        elif kind in ("retry", "transport_fallback"):
             self._said = ""                               # the call streams the whole reply again
         with self.hold_lock:
             if kind == "transcript_edit" and self.held is None and self.context_edited(data):
@@ -2977,7 +2963,7 @@ class JsonEvents:
             self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
-        elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed"):
+        elif kind in ("retry", "transport_fallback"):
             self.emit({"type": kind, **data})
 
     def close_line(self) -> None:
