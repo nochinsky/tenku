@@ -39,7 +39,6 @@ cli.py ──────────── argument parsing, subcommands (login
        wsclient.py    WebSocket mode of the Responses API (mid-turn steering)
        calltrace.py   lossless record of every request/response, outside the model's reach
        compaction.py  opt-in rolling summaries (off by default)
-       progress.py    opt-in progress-update reminders
        shellenv.py    which environment variables bash commands get
        run.sh         entry point when the runtime is copied into a container
 ```
@@ -71,7 +70,7 @@ cache).
 
 1. `load_transcript_if_edited()` — if the model (or the person, via `/context`) edited `transcript.json`, adopt it.
    If the API later rejects it (HTTP 400), `transcript.last_good.json` is restored and a `[harness]` note says why.
-2. `flush_notes()` and queued user messages are appended; optional compaction / progress reminder run.
+2. `flush_notes()` and queued user messages are appended; optional compaction runs.
 3. `call_model()` → `provider.send()` (with retries, backoff, HTTP fallback from WebSocket; see `_send_request`,
    `_backoff`, `failure_text`). Error recoveries live right in `run_turn`: unpaired tool calls, rejected images,
    reasoning items from another model.

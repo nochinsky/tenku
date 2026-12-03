@@ -33,7 +33,7 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
-                 "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
+                 "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
                  "context_window", "max_output_tokens", "model_options")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
@@ -407,8 +407,6 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config.update(route or {})
     if interactive:
         config.update(max_turns=None, reasoning_summary="auto")   # no turn cap: the person can interrupt any time
-        # Someone is watching: tell them what is happening unless they said no. Headless runs keep the runtime's off.
-        config.setdefault("progress_updates", True)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
@@ -617,8 +615,7 @@ def auto_title(d: Path) -> str | None:
     with tempfile.TemporaryDirectory(prefix="tenku-title-") as td:
         h = Path(td) / "title"
         h.mkdir()
-        cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
-                    "progress_updates": False})
+        cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False})
         (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8")
         agent = Agent(h)

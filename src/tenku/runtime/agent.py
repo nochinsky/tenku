@@ -54,7 +54,6 @@ try:                                   # imported as tenku.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
     from . import compaction as _compaction
-    from . import progress as _progress
     from . import shellenv as _shellenv
     from . import calltrace as _trace
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -62,7 +61,6 @@ except ImportError:                    # run as a script (container mode): its o
     import auth as _auth  # noqa: E402
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
-    import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -200,7 +198,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prompt_cache_key": True,
     "reasoning_effort": "high",
     "reasoning_summary": None,
-    "progress_updates": False,
     "max_output_tokens": None,
     "parallel_tool_calls": True,
     "keep_reasoning_items": True,
@@ -235,7 +232,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
                             "every turn of the session to the same prompt cache",
         "reasoning_effort": "low | medium | high: reasoning effort of every model call",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
-        "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
@@ -268,30 +264,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 def tool_specs(user: str = "root") -> list[dict[str, Any]]:
     """The one tool, bash. Its description names the account commands run as (root in most task containers)."""
-    specs = _tool_specs(user)
-    params = specs[0]["parameters"]
-    params["properties"]["description"] = {
-        "type": "string",
-        "description": (
-            "Required: a clear, concise description of what this command does, in active voice and in the "
-            "person's language. Never use words like 'complex' or 'risk'; just describe what it does. "
-            "Use plain words, not internal reasoning. Do not echo the command's text, flags or file paths: "
-            "the person often reads this description without seeing the command. "
-            "For simple commands (git, npm, standard CLI tools), keep it brief (about 5–10 English words, "
-            "or similarly concise in the person's language): "
-            "ls → 'List files in current directory'; git status → 'Show working tree status'; "
-            "npm install → 'Install package dependencies'. "
-            "For commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to "
-            "clarify what they do: find . -name '*.tmp' -delete → 'Find and delete temporary files recursively'; "
-            "git reset --hard origin/main → 'Discard all local changes and match remote main'; "
-            "curl -s url | jq '.data[]' → 'Fetch JSON from URL and extract data array elements'."
-        ),
-    }
-    params["required"].append("description")
-    return specs
-
-
-def _tool_specs(user: str) -> list[dict[str, Any]]:
     return [
     {
         "type": "function",
@@ -858,8 +830,6 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
-            if "progress_updates" in data and type(data["progress_updates"]) is not bool:
-                raise ValueError("progress_updates must be true or false")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return
@@ -878,8 +848,6 @@ class Agent:
         # the API whose format transcript.json is in.
         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
-        if self.cfg.get("progress_updates") is True:
-            self.prompt += _progress.PROMPT
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API
@@ -1629,7 +1597,6 @@ class Agent:
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
         empty_replies = 0
-        progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         overflow_compacted = False
         while True:
             m = self.meta
@@ -1649,12 +1616,6 @@ class Agent:
                 self.compact_context()
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
-            if progress is not None:
-                note = progress.note()
-                if note:
-                    self.append_note(note)
-                    self.journal("progress_reminder", count=progress.sent)
-                    self.save_transcript()
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:
@@ -1746,8 +1707,6 @@ class Agent:
                 self._sleep(RETRY_DELAY_S)
                 continue
             empty_replies = 0
-            if progress is not None:
-                progress.observe(reply)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")

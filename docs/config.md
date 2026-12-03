@@ -68,31 +68,6 @@ upgrade or downgrade levels to fit a model. An unsupported level can return a pr
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
 
-### Progress updates
-
-Interactive sessions give brief progress updates by default: one short sentence
-before the first tool call, then meaningful updates at findings, changes of direction or blockers, without narrating
-internal deliberation. The extra instructions, messages and reminders use a few more tokens. Headless runs (`tenku -p`) and runs of the bare runtime leave it off
-unless their config sets it.
-
-The setting is `"progress_updates": true` in `~/.tenku/config.json` for new sessions, or in a session's
-`config.json` before resuming it. Set it to `false` to disable it. Sessions created before it became the default
-keep it off until it is turned on.
-
-When enabled, the runtime also adds a reminder to an existing continuation request after five consecutive responses
-without assistant text, or after at least one such response and 60 seconds without an update. A reminder re-arms both
-thresholds; at most three are sent until the next assistant update. Each user turn starts fresh. Tool output and
-reasoning do not count as progress reports. Reminders do not start extra model calls, interrupt running tools or
-force the model to continue after a final reply. A long-running tool can delay the next opportunity to remind it.
-
-The bash tool's schema always has a required `description` string, whether or not progress updates are on: a
-brief, user-facing title in the person's language. The field asks for clear active voice, no repeated command text,
-flags or paths, brief descriptions for simple commands and enough context for pipes or unfamiliar options. The
-description never participates in command execution.
-No extra inference request is needed, and no reasoning summary is required.
-
-When disabled, neither the extra prompt nor new reminders are added; earlier conversation history is left intact.
-
 ### Optional context compaction
 
 Context remains model-managed by default: Tenku does not summarize or remove history automatically.

@@ -17,6 +17,9 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
   with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
+- Progress updates (the extra "Progress updates" prompt section and the silence reminders, on by default in
+  interactive sessions) and the `progress_updates` setting: the model gets the paper's prompt again.
+- The required `description` field on every bash call: it only titled steps in the removed browser.
 - Global skills (`~/.tenku/skills/`): skills now come only from a trusted project's `.agents/skills/` and
   `.tenku/skills/`. Personal instructions for every session stay in `~/.tenku/AGENTS.md`.
 - The built-in `/review` command; `/init` is the one built-in message command left.

@@ -17,7 +17,7 @@ from rich.console import Console
 from fakes import FakeResponses, call, developer_texts, load_runtime, make_session, say, transcript
 from repl_driver import Driver, wait_until
 from tenku import cli, session, ui
-from tenku.runtime import agent as runtime, progress
+from tenku.runtime import agent as runtime
 
 
 # ---- turns ------------------------------------------------------------------------------------------------------------ #
@@ -283,7 +283,7 @@ def test_repl_sends_a_message_with_context_runs_a_command_and_quits(tmp_path):
     sent = srv.requests[0]
     first = sent["input"][0]["content"][0]["text"]
     assert first.startswith("<context>\n<environment>") and first.endswith("</context>\n\nhello there")
-    assert sent["instructions"].endswith(session.INTERACTIVE_NOTE + progress.PROMPT)    # progress updates: on
+    assert sent["instructions"].endswith(session.INTERACTIVE_NOTE)       # the paper's prompt + one interactive note
     assert sent["reasoning"]["summary"] == "auto"
     assert "Hello from the model." in drv.out and "Session saved" in drv.out
 
