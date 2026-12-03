@@ -523,9 +523,10 @@ def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-the-environment")
     auth.Store().set_api_key("ANTHROPIC_API_KEY", "sk-ant-saved")
     session.save_setting("mcp_servers", {"files": {"command": "x"}, "docs": {"url": "http://127.0.0.1:9/mcp"}})
-    skill = isolated_home / "skills" / "release"
+    skill = tmp_path / ".agents" / "skills" / "release"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\nname: release\ndescription: Cut a release\n---\n")
+    session.set_trust(tmp_path, True)                                     # skills only come from a trusted project
     d = session.create(tmp_path, interactive=True)
     app = ui.Interactive(d, tmp_path, pt_output=DummyOutput(), console=Console(file=io.StringIO(), width=120))
     app.status()

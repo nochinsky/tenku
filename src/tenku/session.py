@@ -820,18 +820,21 @@ def front_matter(text: str) -> dict[str, str]:
 
 
 def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
-    if project:
-        cwd = cwd.resolve()
-        for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
-            dirs += [base / ".agents" / "skills", base / ".tenku" / "skills"]
+    """Where skills are looked for: the repository's and cwd's `.agents/skills/` and `.tenku/skills/`, and only in a
+    folder the person trusts. There are no global skills: a skill describes how to do something in a project, so it
+    lives in that project (and your own instructions for every session go in ~/.tenku/AGENTS.md)."""
+    if not project:
+        return []
+    dirs: list[Path] = []
+    cwd = cwd.resolve()
+    for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
+        dirs += [base / ".agents" / "skills", base / ".tenku" / "skills"]
     return dirs
 
 
 def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
-    description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
+    description. One entry per name; a later directory (the current one's) replaces an earlier one (the root's)."""
     found: dict[str, dict[str, str]] = {}
     for root in skill_dirs(cwd, project):
         for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:

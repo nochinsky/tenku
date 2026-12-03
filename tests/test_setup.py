@@ -148,9 +148,12 @@ def test_the_persons_own_instructions_come_before_the_projects(tmp_path, isolate
     assert "always answer in French" in session.context_block(tmp_path, project=False)   # theirs, whatever the folder
 
 
-def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trusted_folder(
+def test_skills_come_only_from_a_trusted_project_and_are_named_with_their_description(
         tmp_path, isolated_home, capsys, monkeypatch):
-    mine = isolated_home / "skills" / "release"
+    global_skill = isolated_home / "skills" / "ignored"                      # there are no global skills
+    global_skill.mkdir(parents=True)
+    (global_skill / "SKILL.md").write_text("---\nname: ignored\ndescription: never listed\n---\n")
+    mine = tmp_path / ".tenku" / "skills" / "release"
     mine.mkdir(parents=True)
     (mine / "SKILL.md").write_text("---\nname: release\ndescription: >\n  Cut a release:\n  tag, build, publish.\n"
                                    "---\n# Steps\n")
@@ -160,23 +163,22 @@ def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trus
     (tmp_path / ".agents" / "skills" / "not-a-skill").mkdir()
 
     found = session.skills(tmp_path)
-    assert [(s["name"], s["description"]) for s in found] == [
-        ("release", "Cut a release: tag, build, publish."), ("db-migrations", "Write and test a schema migration")]
+    assert sorted((s["name"], s["description"]) for s in found) == [
+        ("db-migrations", "Write and test a schema migration"), ("release", "Cut a release: tag, build, publish.")]
     block = session.context_block(tmp_path)
     assert f"- release: Cut a release: tag, build, publish. ({mine / 'SKILL.md'})" in block
     assert f"- db-migrations: Write and test a schema migration ({theirs / 'SKILL.md'})" in block
     assert "# Steps" not in block                                             # the model reads a skill when it wants it
-    untrusted = session.context_block(tmp_path, project=False)
-    assert "release" in untrusted and "db-migrations" not in untrusted
+    assert "<skills>" not in session.context_block(tmp_path, project=False)  # an untrusted folder: none at all
 
     monkeypatch.chdir(tmp_path)
     assert cli.main(["skills"]) == 0
     out = capsys.readouterr().out
-    assert "release" in out and "db-migrations" not in out                    # undecided folder: project skills omitted
+    assert "release" not in out and "db-migrations" not in out and "not trusted" in out   # undecided folder
     session.set_trust(tmp_path, True)
     assert cli.main(["skills"]) == 0
     out = capsys.readouterr().out
-    assert "release" in out and "db-migrations" in out and str(theirs / "SKILL.md") in out
+    assert "release" in out and "db-migrations" in out and str(theirs / "SKILL.md") in out and "ignored" not in out
 
 
 # ---- headless ------------------------------------------------------------------------------------------------------ #

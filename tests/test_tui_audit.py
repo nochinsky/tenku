@@ -152,7 +152,7 @@ def test_unknown_commands_with_arguments_stay_in_the_input_and_do_not_call_the_m
         srv.close()
 
 
-@pytest.mark.parametrize("text", [" /quit", " /review something", " /unknown arg", " !printf ignored",
+@pytest.mark.parametrize("text", [" /quit", " /init something", " /unknown arg", " !printf ignored",
                                 "/usr/local/bin is not on my PATH"])
 def test_a_leading_space_sends_literal_text_and_absolute_paths_remain_messages(tmp_path, text):
     srv, drv = started(tmp_path, [[say("literal")]])

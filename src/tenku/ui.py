@@ -1676,7 +1676,7 @@ class Interactive:
                 return None
         model_text: str | None = None
         if re.fullmatch(r"/[a-z0-9][a-z0-9_-]*", cmd):
-            # a command of your own, a skill by name, /init or /review: its text is the message
+            # a command of your own, a skill by name or /init: its text is the message
             model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=COMMANDS)
         if model_text is None and re.fullmatch(r"/[a-z0-9_-]+", cmd):
             near = difflib.get_close_matches(cmd, list(self.menu_commands()), n=1)
@@ -1753,7 +1753,7 @@ class Interactive:
 
     def menu_commands(self) -> dict[str, str]:
         """The `/` menu: Tenku's commands, then the ones that are messages (yours, the project's when it is
-        trusted, the skills by name, /init and /review)."""
+        trusted, the skills by name and /init)."""
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
                 for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
         return {**COMMANDS, **mine}

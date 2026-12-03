@@ -442,7 +442,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
                                       overrides={k: v for k, v in overrides.items() if k not in bound})
     else:
         trusted = session.trust(cwd) is True
-        if not trusted and (session.project_files(cwd) or session.skills(cwd) != session.skills(cwd, project=False)):
+        if not trusted and (session.project_files(cwd) or session.skills(cwd)):
             # Nobody is asked here, so without this line the project's instructions would just quietly be missing.
             print(UNTRUSTED_HEADLESS, file=sys.stderr)
         d = session.create(cwd, interactive=False, overrides=overrides)
@@ -652,12 +652,12 @@ def cmd_skills(args: argparse.Namespace) -> int:
     found = session.skills(cwd, project=trusted)
     for s in found:
         print(f"{s['name']}  {s['description'][:100]}\n    {s['path']}")
-    if not found:
+    if not trusted:
+        print("This folder is not trusted, so its skills are left out (skills only come from trusted projects).")
+    elif not found:
         print("No skills. A skill is a directory with a SKILL.md that opens with `name:` and `description:`, in:")
         for d in session.skill_dirs(cwd, project=trusted):
             print(f"  {d}")
-    if not trusted:
-        print("This folder is not trusted, so its own skills are left out.")
     return 0
 
 

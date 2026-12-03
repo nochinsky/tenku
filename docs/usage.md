@@ -90,7 +90,7 @@ sharing.
 | `/model`, `/effort`, `/thinking`, `/theme`, `/resume` | arrow-key pickers; `/model` also takes a name it does not list |
 | `/theme auto` | follow the terminal's background, asked at every start |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.tenku/trash`) |
-| `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/init` | ask the model to write an AGENTS.md for this repository |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
@@ -132,8 +132,9 @@ description: Cut a release: bump the version, tag, build, publish.
 1. ...
 ```
 
-Tenku looks in `~/.tenku/skills/`, and in a folder you trust also in `.agents/skills/` and
-`.tenku/skills/` of the repository and of the current directory. The model is told each skill's name,
+Skills belong to a project: Tenku looks in `.agents/skills/` and `.tenku/skills/` of the repository and of the
+current directory, and only in a folder you trust. There are no global skills; instructions you want in every
+session go in `~/.tenku/AGENTS.md`. The model is told each skill's name,
 description and path, and reads the file itself when a task matches; nothing of a skill is in the context until
 then. `tenku skills` (or `/skills`) lists what a session is told about. Without skills the first message is what
 it was. `/NAME` (a skill's name) asks the model to use that skill.
@@ -238,7 +239,6 @@ is off when the working directory is your home directory.
 | `~/.tenku/auth.json` | credentials (mode 0600): the ChatGPT sign-in and saved API keys |
 | `~/.tenku/config.json` | your settings: every key is in [config.md](config.md) |
 | `~/.tenku/AGENTS.md` | your own instructions for every session |
-| `~/.tenku/skills/` | your skills |
 | `~/.tenku/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.tenku/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.tenku/models.json` | cached model list and context windows |

@@ -730,12 +730,12 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
     try:
         menu = drv.app.menu_commands()
         assert list(menu)[:len(ui.COMMANDS)] == list(ui.COMMANDS)           # Tenku's own first
-        assert menu["/explain"] == "explain a file" and "/review" in menu and "/init" in menu
+        assert menu["/explain"] == "explain a file" and "/init" in menu and "/review" not in menu
         drv.turn("/explain main.py")
         assert "Explain main.py to me simply." in json.dumps(srv.requests[0]["input"])
         assert "› /explain main.py" in drv.out
-        drv.turn("/review")
-        assert "Review my uncommitted changes" in json.dumps(srv.requests[1]["input"])
+        drv.turn("/init")
+        assert "Look through this repository and write an AGENTS.md" in json.dumps(srv.requests[1]["input"])
         drv.send("/nosuchthing\r")
         said(drv, "No command /nosuchthing")
         drv.send("\x1b\x1b")

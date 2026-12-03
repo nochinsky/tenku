@@ -1,5 +1,5 @@
-"""Slash commands that are messages: the person's own (a Markdown file each), the skills by name, and two that come
-with Tenku (/init, /review). Typed as `/name more words`, they send their text to the model, with the words put
+"""Slash commands that are messages: the person's own (a Markdown file each), the project's skills by name, and /init,
+which comes with Tenku. Typed as `/name more words`, they send their text to the model, with the words put
 in at `$ARGUMENTS` (or after it). They decide nothing for the model: they are what the person would type, kept.
 
 Where they are looked for, a later one replacing an earlier one of the same name:
@@ -22,10 +22,6 @@ BUILTIN = {
              "how to set it up, build, lint and run the tests (the exact commands), how the code is laid out, and "
              "the conventions and rules that matter here. Keep it short and specific to this repository. If there "
              "is an AGENTS.md already, improve it rather than starting over.\n\n$ARGUMENTS"),
-    "review": ("review the uncommitted changes",
-               "Review my uncommitted changes (`git diff` and `git diff --staged`, and new files) as a careful "
-               "reviewer would: bugs, missed cases, and anything that does not do what it seems to mean, most "
-               "important first, each with the file and line. Do not change any file.\n\n$ARGUMENTS"),
 }
 
 

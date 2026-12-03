@@ -17,6 +17,9 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
   with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
+- Global skills (`~/.tenku/skills/`): skills now come only from a trusted project's `.agents/skills/` and
+  `.tenku/skills/`. Personal instructions for every session stay in `~/.tenku/AGENTS.md`.
+- The built-in `/review` command; `/init` is the one built-in message command left.
 - Microsoft/upstream project boilerplate: translated READMEs, code of conduct, support and security policies, issue
   and pull request templates, the PyPI release and nightly live-provider workflows, the release checklist and
   `install.sh`. `freehand update` no longer reinstalls from upstream's GitHub URL; install from the fork's checkout.

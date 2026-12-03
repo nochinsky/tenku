@@ -1,4 +1,4 @@
-"""Slash commands that are messages: the person's own, the project's (when trusted), skills, /init and /review."""
+"""Slash commands that are messages: the person's own, the project's (when trusted), skills and /init."""
 from __future__ import annotations
 
 from tenku import usercommands
@@ -17,8 +17,8 @@ def test_commands_come_from_files_skills_and_tenku_and_expand_with_their_argumen
     (project / ".agents" / "skills" / "deploy" / "SKILL.md").write_text(
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
-    names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy"}                     # /review is taken; a bad name is not
+    names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/deploy"])}
+    assert set(names) == {"init", "fix-issue"}                               # /deploy is taken; a bad name is not
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -26,5 +26,5 @@ def test_commands_come_from_files_skills_and_tenku_and_expand_with_their_argumen
     assert "deploy/SKILL.md first" in usercommands.expand(project, "/deploy staging", project=True)
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
-    assert "Do not change any file." in usercommands.expand(project, "/review", project=False)
+    assert usercommands.expand(project, "/review", project=False) is None   # not a built-in command any more
     assert usercommands.expand(project, "/nothing here", project=False) is None
