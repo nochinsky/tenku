@@ -152,7 +152,7 @@ def gateway() -> dict[str, Any] | None:
 
 def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
     """Provider settings for *model* through the gateway: Claude models (a name containing "claude-") take the
-    Messages API at the base without /v1 (the SDK adds it), or at gw["anthropic_api_base"]; Gemini models (a name
+    Messages API at the base without /v1 (the provider adds it), or at gw["anthropic_api_base"]; Gemini models (a name
     containing "gemini-") Chat Completions at the base, since some gateways serve them only there; the rest the
     Responses API. gw["accounts"] (prefix -> account) goes along: the runtime pins those models to that account."""
     base = str(gw["api_base"]).rstrip("/")
@@ -292,9 +292,8 @@ def models_cache() -> dict[str, Any]:
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $TENKU_HOME/models.json."""
     if provider == providers.ANTHROPIC:
-        client = providers.anthropic_client(token, api_base, max_retries=1)
-        models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
-                   "visibility": "list"} for m in client.models.list()]
+        models = [{"slug": m.get("id"), "display_name": m.get("display_name"), "context_window": m.get("max_input_tokens"),
+                   "visibility": "list"} for m in providers.anthropic_models(token, api_base)]
     else:
         data = auth.get_json(f"{api_base.rstrip('/')}/models", token)
         models = data.get("models") or [

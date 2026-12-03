@@ -1,6 +1,6 @@
 """HTTP for everything Tenku sends over the network: model APIs (HTTP and WebSocket), MCP servers, sign-in.
 
-One library, httpx2 (the one the Anthropic SDK uses too), set up in one place:
+One library, httpx2, set up in one place:
 
   client(url, timeout)      an httpx2.Client (WebSockets too); a loopback address (a local gateway, a test double) never goes through
                             a proxy. `timeout` is how long any single connect or read may wait.
@@ -132,12 +132,10 @@ class _TrackedNetStream:
 
 
 def hook(c: Any, tracker: SocketTracker) -> None:
-    """Register every connection *c* opens (directly or through a proxy) with *tracker*. *c* is an httpx2.Client or
-    an SDK client that wraps one (`._client`). httpx2 has no public hook for this: it reaches into the transports'
-    connection pools, which is why it is kept here, in one place."""
-    http_client = c if isinstance(c, httpx2.Client) else getattr(c, "_client", None)
-    if http_client is None:
-        return
+    """Register every connection the client *c* opens (directly or through a proxy) with *tracker*. httpx2 has no
+    public hook for this: it reaches into the transports' connection pools, which is why it is kept here, in one
+    place."""
+    http_client = c
     transports = [getattr(http_client, "_transport", None)]
     mounts = getattr(http_client, "_mounts", None)
     if isinstance(mounts, dict):

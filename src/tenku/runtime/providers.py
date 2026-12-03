@@ -17,7 +17,7 @@ A normalized response is a dict with "output" (provider-native output), "usage" 
 (input_tokens incl. cached, input_tokens_details.cached_tokens / cache_write_tokens, output_tokens), "status"
 ("completed" or "incomplete"), "incomplete_details" and "model".
 
-HTTP and WebSockets go through httpx2 (net.py); the Anthropic provider uses the official `anthropic` SDK.
+Every provider is Tenku's own code: HTTP and WebSockets go through httpx2 (net.py), and no vendor SDK is used.
 """
 from __future__ import annotations
 
@@ -933,20 +933,36 @@ NO_ADAPTIVE_THINKING = ("claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-
                         "claude-sonnet-4-0", "claude-3")
 
 
-def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300) -> Any:
-    """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
-    system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
-    sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces)."""
-    import anthropic
-    kwargs: dict[str, Any] = {"api_key": api_key, "base_url": base_url, "max_retries": max_retries, "timeout": timeout}
-    if net.loopback(base_url):
-        kwargs["http_client"] = anthropic.DefaultHttpxClient(mounts=net.NO_PROXY_LOOPBACK)
-    return anthropic.Anthropic(**kwargs)
+ANTHROPIC_VERSION = "2023-06-01"
+
+
+def anthropic_headers(api_key: str) -> dict[str, str]:
+    return {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION}
+
+
+def anthropic_models(api_key: str, base_url: str, timeout: float = 60) -> list[dict[str, Any]]:
+    """Every model the Messages API lists (GET /v1/models, page by page)."""
+    url, models, after = str(base_url).rstrip("/") + "/v1/models", [], None
+    with net.client(url, timeout) as http:
+        while True:
+            try:
+                resp = http.get(url, params={"limit": 1000, **({"after_id": after} if after else {})},
+                                headers=anthropic_headers(api_key))
+            except httpx2.TransportError as exc:
+                raise net.translate(exc) from None
+            if resp.status_code >= 400:
+                raise HTTPStatusError(resp.status_code, resp.text, _retry_after(resp.headers))
+            page = resp.json()
+            models += [m for m in page.get("data") or [] if isinstance(m, dict)]
+            after = page.get("last_id")
+            if not page.get("has_more") or not after:
+                return models
 
 
 class Anthropic:
-    """Claude through the Messages API, using the official `anthropic` SDK. The transcript is the `messages` list
-    (assistant turns are kept exactly as returned, thinking blocks and signatures included)."""
+    """Claude through the Messages API: one POST to /v1/messages, its answer streamed as server-sent events and put
+    together here (read_stream). The transcript is the `messages` list (assistant turns are kept exactly as returned,
+    thinking blocks and signatures included)."""
 
     name = ANTHROPIC
     api_base = "https://api.anthropic.com"
@@ -1148,56 +1164,23 @@ class Anthropic:
         return params
 
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
-        try:
-            import anthropic
-        except ImportError:
-            raise HTTPStatusError(400, json.dumps({"error": {"message": "the Anthropic provider needs the anthropic "
-                                                             "package: pip install anthropic"}})) from None
         if not token:
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message":
                                                              f"set {agent.cfg.get('api_key_env') or self.api_key_env}"}}))
-        client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent))
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
-        agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
+        agent.sending(params, "messages", points)
         wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
-        try:
-            with net.SocketTracker(agent) as tracker:
-                net.hook(client, tracker)
-                with client.beta.messages.stream(**wire) as stream:
-                    agent._response_started = True
-                    agent._resp = stream
-                    try:
-                        kinds: dict[int, str] = {}
-                        for event in stream:
-                            self.relay(agent, event, kinds)
-                        msg = stream.get_final_message()
-                    finally:
-                        agent._resp = None
-        except anthropic.APIStatusError as exc:
-            body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
-            raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
-        except anthropic.APITimeoutError:
-            agent._check_cancel()
-            raise TimeoutError("the Anthropic API timed out") from None
-        except anthropic.APIConnectionError as exc:
-            agent._check_cancel()
-            cause = f" ({exc.__cause__})" if exc.__cause__ else ""     # "Connection refused" is said only there
-            raise ConnectionError(f"Anthropic API connection failed: {exc}{cause}") from None
-        except Exception:
-            agent._check_cancel()                 # a stream closed by cancel() surfaces as some transport error
-            raise
-        finally:
-            try:
-                client.close()
-            except Exception:  # noqa: BLE001
-                pass
-        data = msg.to_dict()
+        # ?beta=true: the route Anthropic's SDK uses for these parameters (adaptive thinking, output_config, ...).
+        url = str(agent.cfg.get("api_base") or self.api_base).rstrip("/") + "/v1/messages?beta=true"
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream", **anthropic_headers(token)}
+        data = _post(agent, url, headers, {**wire, "stream": True}, lambda lines: self.read_stream(lines, agent))
+        # A service that ignored "stream" answers with the whole message as JSON, which has the same shape.
+        data = check_json_reply(data, lambda d: isinstance(d.get("content"), list))
         if not data.get("stop_reason"):
-            # The SDK assembles whatever arrived: a stream cut before message_delta/message_stop (a dropped connection,
-            # a proxy that closes cleanly on an upstream failure) yields a message with no stop reason, often a thinking
-            # block without its signature. It is not a reply; retry rather than keep it.
+            # A stream cut before message_delta/message_stop (a dropped connection, a proxy that closes cleanly on an
+            # upstream failure) leaves a message with no stop reason, often a thinking block without its signature.
+            # It is not a reply; retry rather than keep it.
             agent._check_cancel()
             raise StreamInterrupted("the stream ended before message_stop (no stop_reason)")
         agent.request_ends = (agent.request_ends + [len(params["messages"])])[-3:]
@@ -1216,27 +1199,89 @@ class Anthropic:
                           "output_tokens": int(u.get("output_tokens") or 0),
                           "output_tokens_details": {"reasoning_tokens": 0}}}
 
+    def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
+        """Put a streamed message together the way the API would have returned it whole: `message_start` gives the
+        message, each content block starts whole and grows by its deltas, `message_delta` gives the stop reason and
+        the final usage (cumulative counts: they replace, not add). Events are passed on to the display as they come."""
+        msg: dict[str, Any] | None = None
+        blocks: dict[int, dict[str, Any]] = {}
+        partial_json: dict[int, str] = {}
+        for _event, raw in iter_sse(lines):
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            kind = str(d.get("type") or _event or "")
+            if kind == "error":
+                err = d.get("error") if isinstance(d.get("error"), dict) else {"message": str(d.get("error"))}
+                raise StreamFailure(err.get("type"), json.dumps({"error": err}))
+            if kind == "message_start":
+                msg = dict(d.get("message") or {})
+                msg["usage"] = dict(msg.get("usage") or {})
+                blocks = {i: dict(b) for i, b in enumerate(msg.get("content") or [])}
+            elif msg is None:
+                continue                                  # a ping, before the message
+            elif kind == "content_block_start":
+                i, block = int(d.get("index", len(blocks))), dict(d.get("content_block") or {})
+                blocks[i] = block
+                if block.get("type") == "fallback" and isinstance(block.get("to"), dict):
+                    msg["model"] = block["to"].get("model", msg.get("model"))   # the model that served the reply
+            elif kind == "content_block_delta":
+                i, delta = int(d.get("index", 0)), d.get("delta") or {}
+                block = blocks.setdefault(i, {})
+                t = delta.get("type")
+                if t == "text_delta":
+                    block["text"] = block.get("text", "") + delta.get("text", "")
+                elif t == "thinking_delta":
+                    block["thinking"] = block.get("thinking", "") + delta.get("thinking", "")
+                elif t == "signature_delta":
+                    block["signature"] = delta.get("signature", "")
+                elif t == "input_json_delta":
+                    partial_json[i] = partial_json.get(i, "") + delta.get("partial_json", "")
+                elif t == "citations_delta":
+                    block["citations"] = [*(block.get("citations") or []), delta.get("citation")]
+                elif t == "compaction_delta":
+                    block["content"], block["encrypted_content"] = delta.get("content"), delta.get("encrypted_content")
+            elif kind == "content_block_stop":
+                i = int(d.get("index", 0))
+                if partial_json.get(i):
+                    try:
+                        blocks.setdefault(i, {})["input"] = json.loads(partial_json.pop(i))
+                    except ValueError:
+                        raise StreamInterrupted("a tool call's arguments arrived as incomplete JSON") from None
+            elif kind == "message_delta":
+                delta = d.get("delta") or {}
+                for key in ("stop_reason", "stop_sequence", "stop_details"):
+                    msg[key] = delta.get(key)
+                for key in ("container", "context_management", "input_transformations"):
+                    value = delta.get(key) if key == "container" else d.get(key, delta.get(key))
+                    if value is not None:
+                        msg[key] = value
+                msg["usage"].update({k: v for k, v in (d.get("usage") or {}).items() if v is not None})
+            self.relay(agent, kind, d, {i: str(b.get("type")) for i, b in blocks.items()})
+        if msg is None:
+            raise StreamInterrupted("the stream ended before message_start")
+        msg["content"] = [blocks[i] for i in sorted(blocks)]
+        return msg
+
     @staticmethod
-    def relay(agent: Any, event: Any, kinds: dict[int, str]) -> None:
+    def relay(agent: Any, kind: str, d: dict[str, Any], kinds: dict[int, str]) -> None:
         """Pass streamed events on in the Responses event names the display understands."""
-        t = getattr(event, "type", "")
-        if t == "content_block_start":
-            kinds[event.index] = event.content_block.type
-            if event.content_block.type == "thinking":
+        if kind == "content_block_start":
+            if (d.get("content_block") or {}).get("type") == "thinking":
                 agent._on_stream("response.reasoning_summary_part.added", {})
-        elif t == "content_block_delta":
-            d = event.delta
-            if d.type == "text_delta":
-                agent._on_stream("response.output_text.delta", {"delta": d.text})
-            elif d.type == "thinking_delta":
-                agent._on_stream("response.reasoning_summary_text.delta", {"delta": d.thinking})
+        elif kind == "content_block_delta":
+            delta = d.get("delta") or {}
+            if delta.get("type") == "text_delta":
+                agent._on_stream("response.output_text.delta", {"delta": delta.get("text", "")})
+            elif delta.get("type") == "thinking_delta":
+                agent._on_stream("response.reasoning_summary_text.delta", {"delta": delta.get("thinking", "")})
             else:
                 agent._check_cancel()
-        elif t == "content_block_stop":
-            kind = kinds.get(event.index)
-            agent._on_stream("response.reasoning_summary_part.done" if kind == "thinking"
+        elif kind == "content_block_stop":
+            agent._on_stream("response.reasoning_summary_part.done" if kinds.get(int(d.get("index", 0))) == "thinking"
                              else "response.output_item.done", {})
-        elif t == "message_stop":
+        elif kind == "message_stop":
             agent._on_stream("response.completed", {})
         else:
             agent._check_cancel()

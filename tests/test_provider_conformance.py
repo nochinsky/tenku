@@ -72,6 +72,54 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
+def _sse_lines(*events):
+    return io.BytesIO(b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events))
+
+
+def test_anthropic_stream_is_assembled_like_the_whole_message():
+    seen = []
+    agent = _dummy_agent("claude-opus-5-5", "https://api.anthropic.com")
+    agent._on_stream = lambda kind, data: seen.append(kind)
+    agent._check_cancel = lambda: None
+    msg = providers.Anthropic().read_stream(_sse_lines(
+        {"type": "ping"},                                                        # before the message: ignored
+        {"type": "message_start", "message": {"id": "m1", "model": "claude-opus-5-5", "content": [],
+                                              "stop_reason": None, "usage": {"input_tokens": 10, "output_tokens": 1,
+                                                                             "cache_read_input_tokens": 90}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "fallback", "to": {"model": "claude-x"}}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t1", "name": "bash",
+                                                                      "input": {}}},
+        {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '{"comm'}},
+        {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": 'and": "ls"}'}},
+        {"type": "content_block_stop", "index": 2},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+         "usage": {"output_tokens": 42, "input_tokens": 12, "cache_read_input_tokens": None}},
+        {"type": "message_stop"}), agent)
+    assert msg["content"][0] == {"type": "thinking", "thinking": "hm", "signature": "sig"}
+    assert msg["content"][2]["input"] == {"command": "ls"}
+    assert msg["model"] == "claude-x"                                            # served by the fallback model
+    assert msg["stop_reason"] == "tool_use"
+    assert msg["usage"] == {"input_tokens": 12, "output_tokens": 42, "cache_read_input_tokens": 90}   # totals replace
+    assert seen[0] == "response.reasoning_summary_part.added" and seen[-1] == "response.completed"
+
+
+def test_anthropic_stream_raises_on_an_error_event_or_an_empty_stream():
+    agent = _dummy_agent("claude-opus-5-5", "https://api.anthropic.com")
+    agent._check_cancel, agent._on_stream = (lambda: None), (lambda kind, data: None)
+    with pytest.raises(providers.StreamFailure) as failed:
+        providers.Anthropic().read_stream(_sse_lines(
+            {"type": "message_start", "message": {"content": [], "usage": {}}},
+            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}), agent)
+    assert failed.value.code == "overloaded_error"
+    with pytest.raises(providers.StreamInterrupted):
+        providers.Anthropic().read_stream(_sse_lines({"type": "ping"}), agent)
+
+
 def test_future_model_generations_preserve_capabilities_without_hardcoded_bumps():
     # OpenAI GPT-7+ stays steerable
     assert providers.Responses().steerable(_dummy_agent("gpt-7-astra", "https://api.openai.com/v1")) is True

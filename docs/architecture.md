@@ -44,13 +44,16 @@ cli.py ──────────── argument parsing, subcommands (login
 **Python 3.14+, dependencies allowed.** Upstream kept `runtime/` stdlib-only and Python 3.9-compatible so it could
 be copied into benchmark containers; this fork dropped the benchmark tooling and that rule.
 
-**Networking** goes through one library, httpx2 (the HTTP library the Anthropic SDK uses), set up in
+**Networking** goes through one library, httpx2, set up in
 `runtime/net.py`: HTTP and server-sent events for the Responses and Chat Completions APIs, the WebSocket mode of the
 Responses API, MCP servers over HTTP and the ChatGPT sign-in. `net.SocketTracker` is what lets Esc cut a model call
 at once, even before the first byte arrives: httpx2 has no public way to abort a request from another thread, so
 `net.hook` registers each new socket and `cancel()` shuts them down. The SSE parser (`providers.iter_sse`) stays
-Tenku's own because the ChatGPT route answers without the Content-Type that httpx2's EventSource requires. The
-OpenAI SDK is deliberately not used: the transcript and the call trace are the APIs' raw JSON, sent and kept as is.
+Tenku's own because the ChatGPT route answers without the Content-Type that httpx2's EventSource requires.
+
+**No vendor SDKs.** Every provider is Tenku's own code on that one layer: build the request body from the
+transcript, `_post` it, read the stream. The transcript and the call trace are the APIs' raw JSON, sent and kept as
+is, so there is nothing for an SDK's typed objects to add. A new provider is the same three parts.
 
 ## A session on disk
 
@@ -96,7 +99,8 @@ Entry points: `Agent.run()` (headless, `task.md`), `Agent.submit(text)` (interac
 `PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic}`, looked up with `providers.get(name)`. The
 transcript stays in each API's own format, so what the model edits is exactly what is sent. The interface the loop
 uses is listed in the module docstring (`user`, `note`, `tool_result`, `digest`, `open_calls`, `pair_calls`,
-`strip_images`, `strip_reasoning`, `send`). Anthropic uses the official SDK; the other two are plain HTTP + SSE.
+`strip_images`, `strip_reasoning`, `send`). All three are plain HTTP + server-sent events through `_post`; Responses
+also has the WebSocket mode.
 Service presets for `tenku login <service>` (OpenRouter, Gemini, DeepSeek, …) are `SERVICES` in `session.py`;
 most are the `Chat` provider with a different `api_base`.
 
