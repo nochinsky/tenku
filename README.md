@@ -6,20 +6,16 @@
 </p>
 
 <p align="center">
-  <a href="https://microsoft.github.io/FreeHand/"><img alt="Project Page" src="https://img.shields.io/badge/project_page-FreeHand-FF8A2A?style=for-the-badge&labelColor=0B0B0C"></a>
   <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="https://pypi.org/project/freehand-ai/"><img alt="PyPI" src="https://img.shields.io/pypi/v/freehand-ai?style=for-the-badge&logo=pypi&logoColor=white&labelColor=0B0B0C&color=0E9FD8"></a>
   <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
 </p>
 
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a></p>
-
 # Freehand
 
-<!-- agentopt-series-line:start -->
-> 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
-<!-- agentopt-series-line:end -->
+> **This is a personal, terminal-only fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand).** The
+> browser interface, the desktop app and the release tooling were removed; see [docs/upstream.md](docs/upstream.md)
+> for what changed and how to bring in fixes from upstream. Everything below describes the harness as it is here.
 
 **An agent harness that leaves the decisions to the model.**
 
@@ -30,7 +26,8 @@ families, it scored highest and cost least in every setting we ran, and it was f
 **Use it with a frontier model.** Freehand leaves the decisions to the model, so it pays off when the model can make
 them well: with weaker models, traditional harnesses still do better ([Results](#results)).
 
-[Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
+[Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Architecture](docs/architecture.md) ·
+[Usage](docs/usage.md) · [Configuration](docs/config.md) · [Gateways](docs/gateway.md) ·
 [Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
 
 > Alpha. **Freehand has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
@@ -45,22 +42,15 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 Supported platforms: **macOS and Linux**, including Linux under WSL2. Freehand is a terminal program only.
 
-On macOS or Linux:
+Install the command from your checkout with [uv](https://docs.astral.sh/uv/), editable, so that a `git pull` or an
+edit in the checkout is what the command runs:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
+cd ~/Projects/freehand
+uv tool install --python 3.12 -e .
 ```
 
-Or install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
-
-```bash
-pip install freehand-ai
-# or: uv tool install freehand-ai
-```
-
-The script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own Python 3.12. If you
-already have uv, the same thing is `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
-`freehand update` upgrades the uv tool installation. To work on Freehand itself, see [Development](#development).
+To work on Freehand itself, see [Development](#development).
 
 ## Quick start
 
@@ -156,44 +146,23 @@ boundary around Freehand, and inside it every decision is the model's.
 - Repository content is untrusted input. `AGENTS.md` and project skills load only in folders you have trusted.
 - No telemetry. Freehand talks only to the model service and MCP servers you configure.
 
-The full model, including undo and local files, is in [docs/security.md](docs/security.md). To
-report a vulnerability, see [SECURITY.md](SECURITY.md).
+The full model, including undo and local files, is in [docs/security.md](docs/security.md).
 
 ## Development
 
 ```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand
+cd ~/Projects/freehand
 uv sync --extra dev
-uv run pyflakes src tests
-uv run pytest -q
+uv run pyflakes src tests      # must print nothing
+uv run pytest -q               # offline, against scripted fake model APIs
 ```
 
-The code layout and the rules for a change are in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
-
-<!-- agentopt-series:start -->
-## 🧭 AgentOpt Series
-
-Freehand is part of the **AgentOpt** series from Microsoft Research. Each project tackles one part of an agent system: its skills, its training environments, the evaluator that judges it, or the harness it runs in. Projects are listed by release date.
-
-| Project | What it does | Paper | Code | Project page |
-|---|---|---|---|---|
-| SkillLens | Studies what makes model-generated skills useful, from experience to extraction to use | [arXiv](https://arxiv.org/abs/2605.23899) | [Code](https://github.com/microsoft/SkillLens) | [Project page](https://microsoft.github.io/SkillLens/) |
-| SkillOpt | Trains reusable natural-language skills for frozen agents | [arXiv](https://arxiv.org/abs/2605.23904) | [Code](https://github.com/microsoft/SkillOpt) | [Project page](https://microsoft.github.io/SkillOpt/) |
-| Resource2Skill | Distills human tutorials and resources into executable agent skills | [arXiv](https://arxiv.org/abs/2606.29538) | [Code](https://github.com/microsoft/Resource2Skill) | [Project page](https://microsoft.github.io/Resource2Skill/) |
-| EnvOpt | Builds the training environments an agent needs | [arXiv](https://arxiv.org/abs/2611.41901) | [Code](https://github.com/microsoft/EnvOpt) | [Project page](https://microsoft.github.io/EnvOpt/) |
-| EvalOpt | Evolves evaluators for open-ended tasks from human feedback | [arXiv](https://arxiv.org/abs/2612.02431) | [Code](https://github.com/microsoft/EvalOpt) | [Project page](https://microsoft.github.io/EvalOpt/) |
-| **Freehand** (this repo) | An agent harness that leaves the decisions to the model | [arXiv](https://arxiv.org/abs/2612.02442) | [Code](https://github.com/microsoft/FreeHand) | [Project page](https://microsoft.github.io/FreeHand/) |
-
-More AgentOpt projects are on the way. Overview: [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
-<!-- agentopt-series:end -->
-
-## Contributing
-
-This project welcomes contributions and suggestions. See [CONTRIBUTING.md](CONTRIBUTING.md).
+How the harness works, and where to change what, is in [docs/architecture.md](docs/architecture.md). The rules for a
+change (for you and for coding agents) are in [AGENTS.md](AGENTS.md).
 
 ## Citation
 
-If you find Freehand useful in your research, please cite:
+Freehand comes from this paper; cite it for the design and the benchmark results:
 
 ```bibtex
 @article{zeng2026freehand,
@@ -207,15 +176,9 @@ If you find Freehand useful in your research, please cite:
 
 ## Trademarks
 
-This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft
-trademarks or logos is subject to and must follow
-[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general).
-Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft
-sponsorship. Any use of third-party trademarks or logos are subject to those third-party's policies.
-
-Freehand is not affiliated with or endorsed by OpenAI, Anthropic or Google. ChatGPT, Codex, Claude, Claude Code,
-Gemini and Gemini CLI are trademarks of their owners and are named here only to describe compatibility.
+This fork is not affiliated with or endorsed by Microsoft, OpenAI, Anthropic or Google. ChatGPT, Codex, Claude,
+Claude Code, Gemini and Gemini CLI are trademarks of their owners and are named here only to describe compatibility.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, as upstream; Microsoft's copyright notice stays. See [LICENSE](LICENSE).

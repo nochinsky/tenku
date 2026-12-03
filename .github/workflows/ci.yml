@@ -39,10 +39,3 @@ jobs:
           import sys; sys.path.insert(0, 'src/freehand/runtime')
           import agent, providers, auth, shellenv, wsclient, calltrace
           print('runtime imports on', sys.version.split()[0])"
-
-  install-script:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: FREEHAND_INSTALL_SPEC="$PWD" sh install.sh
-      - run: ~/.local/bin/freehand --version

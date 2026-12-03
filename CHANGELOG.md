@@ -6,7 +6,13 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+This is a personal fork of microsoft/FreeHand, branched at upstream commit `bea8d8b` (0.1.0 plus fixes). Entries
+below this section's "Removed" list are upstream's.
+
 ### Removed
+- Microsoft/upstream project boilerplate: translated READMEs, code of conduct, support and security policies, issue
+  and pull request templates, the PyPI release and nightly live-provider workflows, the release checklist and
+  `install.sh`. `freehand update` no longer reinstalls from upstream's GitHub URL; install from the fork's checkout.
 - The browser interface (`freehand web`) and the Electron desktop app, with their tests, CI jobs and release
   workflow. Freehand is terminal-only. The `next_question` setting, used only by the browser, is gone too.
 

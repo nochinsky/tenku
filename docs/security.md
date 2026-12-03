@@ -33,4 +33,3 @@ boundary around Freehand, and inside it every decision is the model's.
 - **Safety refusals stop the turn.** When a provider's safety classifier stops a response, nothing from that response
   is kept or run, and the request is not retried on another model.
 
-To report a vulnerability, see [SECURITY.md](../SECURITY.md).

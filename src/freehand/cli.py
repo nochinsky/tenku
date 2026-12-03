@@ -19,7 +19,6 @@ from freehand.runtime import auth, providers
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
-SOURCE = "git+https://github.com/microsoft/FreeHand"     # where install.sh builds it from; not on PyPI yet
 CHECK_MODEL = "gpt-6.1-sol"          # live checks use this model by default, not the benchmark model (gpt-6-astra)
 # `freehand login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
@@ -922,23 +921,26 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 
 def update_command(prefix: Path, package_file: Path) -> list[str] | None:
-    """How to upgrade this installation, judged by what installed it; None for a source checkout."""
+    """How to upgrade this installation, judged by what installed it; None for a source checkout or plain pip, which
+    have no record of where this fork came from (reinstalling from upstream would replace the fork)."""
     if "site-packages" not in package_file.resolve().parts:
         return None
     if (prefix / "uv-receipt.toml").exists():
         return ["uv", "tool", "upgrade", DIST]
     if (prefix / "pipx_metadata.json").exists():
         return ["pipx", "upgrade", DIST]
-    # pip keeps an installation from a Git URL whose version has not changed, which is most new commits
-    return [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", SOURCE]
+    return None
 
 
 def cmd_update(args: argparse.Namespace) -> int:
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
     if cmd is None:
-        print(f"Freehand {__version__} runs from a source checkout at {Path(freehand.__file__).resolve().parents[2]}; "
-              "update it with git pull.")
+        root = Path(freehand.__file__).resolve().parents[2]
+        if "site-packages" in root.parts:
+            print(f"Freehand {__version__} was installed with pip; reinstall it from your checkout of the fork.")
+        else:
+            print(f"Freehand {__version__} runs from a source checkout at {root}; update it with git pull.")
         return 0
     if not shutil.which(cmd[0]) and not Path(cmd[0]).is_absolute():
         print(f"Freehand was installed with {cmd[0]}, which is not on PATH. Run: {' '.join(cmd)}", file=sys.stderr)
@@ -954,8 +956,7 @@ def main(argv: list[str] | None = None) -> int:
             "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
             "Run Freehand inside WSL2 instead:\n"
             "  1. PowerShell: wsl --install\n"
-            "  2. Inside WSL2: "
-            "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
+            "  2. Inside WSL2, from a checkout of Freehand: uv tool install -e .",
             file=sys.stderr,
         )
         return 2
