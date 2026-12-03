@@ -14,8 +14,8 @@ spoken to over HTTP (the streamable HTTP transport: a POST per message, answered
 `${NAME}` in env and headers is taken from the environment, so no secret has to be in the file. A repository cannot
 add servers: like every setting, they are the person's own.
 
-Standard library only. This client asks for tools and nothing else: a server's own requests (sampling, roots,
-elicitation) are answered "not supported".
+HTTP servers are reached through httpx2 (runtime/net.py). This client asks for tools and nothing else: a server's own
+requests (sampling, roots, elicitation) are answered "not supported".
 """
 from __future__ import annotations
 
@@ -30,14 +30,15 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections import deque
 from pathlib import Path
 from typing import Any
 
+import httpx2
+
 from tenku import __version__
-from tenku.runtime import auth
+from tenku.runtime import auth, net
+from tenku.runtime.providers import iter_sse
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -149,31 +150,26 @@ class Http:
             headers["Mcp-Session-Id"] = self.session
         if self.version:
             headers["MCP-Protocol-Version"] = self.version
-        req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
+        # `Bearer ${TOKEN}` with TOKEN unset ends in a space, which httpx2 refuses to send; trimmed, the server says
+        # what is wrong (401) instead.
+        headers = {k: str(v).strip() for k, v in headers.items()}
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with net.client(self.url, self.timeout) as http, \
+                    http.stream("POST", self.url, content=json.dumps(message).encode("utf-8"), headers=headers) as resp:
+                if resp.status_code >= 400:
+                    detail = resp.read().decode("utf-8", "replace")[:500].strip()
+                    raise McpError(f"the server answered HTTP {resp.status_code}" + (f": {detail}" if detail else ""))
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":
-                    data: list[str] = []
-                    for raw in resp:
-                        line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                        if line.startswith("data:"):
-                            data.append(line[5:].lstrip())
-                        elif not line and data:
-                            self._take("\n".join(data))
-                            data = []
-                    if data:
-                        self._take("\n".join(data))
+                    for _event, data in iter_sse(resp.iter_lines()):
+                        self._take(data)
                 else:
                     body = resp.read()
                     if body.strip():
                         self._take(body.decode("utf-8", "replace"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:500].strip()
-            raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise McpError(f"could not reach {self.url} ({getattr(exc, 'reason', exc)})") from None
+        except httpx2.TransportError as exc:
+            raise McpError(f"could not reach {self.url} ({net.translate(exc)})") from None
 
     def _take(self, text: str) -> None:
         try:

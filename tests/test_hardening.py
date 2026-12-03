@@ -15,7 +15,7 @@ import pytest
 from fakes import FakeResponses, call, make_session, say, transcript
 from tenku import cli, hooks, mcp, session, stats
 from tenku.runtime import agent as runtime
-from tenku.runtime import shellenv, wsclient
+from tenku.runtime import shellenv
 from tenku.snapshots import Snapshots
 
 
@@ -95,49 +95,17 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
     assert any(r["event"] == "post_bash" and r["command"] == "echo allowed" for r in records)
 
 
-# ---- 3. Proxy CONNECT & WebSocket fallback to HTTP ----------------------------------------------------------------- #
-def test_wsclient_connect_proxy_and_responses_fallback_on_network_error(tmp_path, monkeypatch):
-    # Test HTTP CONNECT proxy parsing in wsclient._connect against a tiny local CONNECT responder
-    seen_connect: list[bytes] = []
-    target = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    target.bind(("127.0.0.1", 0))
-    target.listen(1)
-    tport = target.getsockname()[1]
-
-    proxy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    proxy.bind(("127.0.0.1", 0))
-    proxy.listen(1)
-    pport = proxy.getsockname()[1]
-
-    def run_proxy() -> None:
-        conn, _ = proxy.accept()
-        with conn:
-            req = conn.recv(4096)
-            seen_connect.append(req)
-            conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            conn.sendall(b"HELLO")
-
-    t = threading.Thread(target=run_proxy, daemon=True)
-    t.start()
-    try:
-        monkeypatch.setattr(wsclient, "_proxy_for", lambda scheme, host: f"http://user:pass@127.0.0.1:{pport}")
-        s = wsclient._connect("api.example.test", tport, "wss", 5.0)
-        try:
-            assert s.recv(5) == b"HELLO"
-        finally:
-            s.close()
-    finally:
-        proxy.close()
-        target.close()
-    assert b"CONNECT api.example.test:" in seen_connect[0] and b"Proxy-Authorization: Basic" in seen_connect[0]
-
-    # Test Responses.send falls back immediately to HTTP when WebSocket connect raises OSError
+# ---- 3. WebSocket fallback to HTTP ------------------------------------------------------------------------------ #
+def test_responses_fall_back_to_http_when_the_websocket_cannot_connect(tmp_path, monkeypatch):
     srv = FakeResponses([[say("via-http")]])
     try:
         h = make_session(tmp_path, srv.url, mid_turn_steering=True)
         agent = runtime.Agent(h)
         agent.steerable = True
-        monkeypatch.setattr(wsclient, "WebSocket", lambda *a, **kw: (_ for _ in ()).throw(OSError("proxy blocked")))
+
+        def blocked(*args, **kwargs):
+            raise OSError("proxy blocked")
+        monkeypatch.setattr(runtime._providers.Responses, "send_ws", blocked)
         assert agent.run() == 0
         assert agent._ws_off is True
     finally:

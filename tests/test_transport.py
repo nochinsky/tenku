@@ -249,12 +249,12 @@ def test_an_https_request_reaches_the_network_on_every_python():
     # Every request to a real service is HTTPS. A closed local port must give a connection error, not a failure of
     # the handler itself (Python 3.12 removed what it once passed on: every HTTPS call failed there).
     import socket
-    import urllib.error
-    from tenku.runtime import providers
+    import httpx2
+    from tenku.runtime import net
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    opener = providers._abortable_opener(providers._SocketTracker(None))
-    with pytest.raises(urllib.error.URLError) as failed:
-        opener.open(f"https://127.0.0.1:{port}/v1/responses", timeout=5)
-    assert isinstance(failed.value.reason, ConnectionRefusedError)
+    url = f"https://127.0.0.1:{port}/v1/responses"
+    with net.client(url, 5, net.SocketTracker(None)) as http, pytest.raises(httpx2.TransportError) as failed:
+        http.post(url)
+    assert isinstance(net.translate(failed.value), ConnectionRefusedError)

@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import socket
 import ssl
-import urllib.error
 from email.utils import formatdate
 
 import pytest
@@ -70,7 +69,7 @@ def test_terminal_errors_do_not_retry_even_with_server_advice(runner, code, stat
     assert len(sends) == 1 and waits == []
 
 
-@pytest.mark.parametrize("error", [ConnectionError("offline"), urllib.error.URLError(socket.gaierror("DNS"))])
+@pytest.mark.parametrize("error", [ConnectionError("offline"), socket.gaierror("DNS")])
 def test_remote_network_waits_past_stream_limit_and_eventually_recovers(runner, error):
     mod, agent, waits, events, sends, script = runner
     agent.cfg.update(request_max_retries=0, stream_max_retries=1)
@@ -105,7 +104,7 @@ def test_cancel_interrupts_the_network_wait(runner):
 
 def test_certificate_errors_are_terminal(runner):
     mod, agent, waits, events, sends, script = runner
-    script([urllib.error.URLError(ssl.SSLCertVerificationError("untrusted certificate"))])
+    script([ssl.SSLCertVerificationError("untrusted certificate")])
     with pytest.raises(mod.ModelError):
         agent.call_model()
     assert len(sends) == 1 and waits == []

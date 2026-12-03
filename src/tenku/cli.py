@@ -47,15 +47,16 @@ CHECK_TASK = ("This is a connectivity check of the Tenku harness. Call the bash 
 
 def reasoning_round_trip(token: str, model: str, api_base: str) -> tuple[bool, str]:
     """Two direct calls: one that needs some reasoning, then one that sends its encrypted reasoning back."""
-    import urllib.request
+    from tenku.runtime import net
 
     def call(items: list[dict[str, Any]]) -> dict[str, Any]:
         body = {"model": model, "instructions": "You are a careful assistant.", "store": False, "stream": True,
                 "reasoning": {"effort": "high"}, "include": ["reasoning.encrypted_content"], "input": items}
-        req = urllib.request.Request(f"{api_base.rstrip('/')}/responses", data=json.dumps(body).encode(), method="POST",
-                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
-        with urllib.request.urlopen(req, timeout=300) as resp:
-            return runtime.read_stream(resp)
+        url = f"{api_base.rstrip('/')}/responses"
+        with net.client(url, 300) as http, http.stream("POST", url, json=body,
+                                                         headers={"Authorization": f"Bearer {token}"}) as resp:
+            resp.raise_for_status()
+            return runtime.read_stream(resp.iter_lines())
 
     def user(text: str) -> dict[str, Any]:
         return {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}

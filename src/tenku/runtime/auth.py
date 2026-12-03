@@ -18,13 +18,15 @@ import os
 import secrets
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Iterator
+
+import httpx2
+
+from . import net
 
 try:
     import fcntl
@@ -86,11 +88,29 @@ def error_code(body: str) -> str | None:
     return err if isinstance(err, str) else data.get("code")
 
 
+class HTTPError(Exception):
+    """The sign-in service answered with an error status; *body* is its answer."""
+
+    def __init__(self, code: int, body: str) -> None:
+        super().__init__(f"HTTP {code}")
+        self.code, self.body = code, body
+
+
+def _request(method: str, url: str, timeout: float, **kwargs: Any) -> bytes:
+    """One request; HTTPError for an error status, and a built-in network exception (ConnectionError,
+    TimeoutError, ...) when the service cannot be reached."""
+    try:
+        with net.client(url, timeout) as http:
+            resp = http.request(method, url, **kwargs)
+    except httpx2.TransportError as exc:
+        raise net.translate(exc) from None
+    if resp.status_code >= 400:
+        raise HTTPError(resp.status_code, resp.text)
+    return resp.content
+
+
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method="POST", headers={
-        "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read()
+    raw = _request("POST", url, timeout, data=fields, headers={"Accept": "application/json"})
     return json.loads(raw) if raw.strip() else {}
 
 
@@ -98,8 +118,7 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
-        return json.loads(resp.read())
+    return json.loads(_request("GET", url, timeout, headers=headers))
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
@@ -211,14 +230,14 @@ class Store:
                 token = post_form(f"{auth_base()}/api/accounts/oauth/token", {
                     "grant_type": "refresh_token", "client_id": acct["client_id"],
                     "refresh_token": acct["refresh_token"], "resource": RESOURCE})   # no scope: keep the grant
-            except urllib.error.HTTPError as exc:
-                code = error_code(exc.read().decode("utf-8", "replace"))
+            except HTTPError as exc:
+                code = error_code(exc.body)
                 if code in TERMINAL_REFRESH_ERRORS:
                     _clear_tokens(acct)
                     self.save(data)
                     raise NeedLogin(f"the ChatGPT sign-in is no longer valid ({code}); run `tenku login`") from None
                 raise AuthError(f"token refresh failed (HTTP {exc.code}, {code or 'no error code'})") from None
-            except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
+            except (OSError, TimeoutError, ValueError) as exc:
                 raise AuthError(f"token refresh failed ({exc.__class__.__name__})") from None
             _apply_token_response(acct, token)
             self.save(data)
@@ -367,8 +386,8 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
         token = post_form(f"{auth_base()}/api/accounts/oauth/token", {
             "grant_type": "authorization_code", "client_id": issued, "code": result["code"],
             "code_verifier": verifier, "redirect_uri": cb.redirect_uri, "resource": RESOURCE})
-    except urllib.error.HTTPError as exc:
-        code = error_code(exc.read().decode("utf-8", "replace"))
+    except HTTPError as exc:
+        code = error_code(exc.body)
         raise AuthError(f"code exchange failed (HTTP {exc.code}, {code or 'no error code'}); run `tenku login` again") from None
     if not token.get("id_token"):
         raise AuthError("token response did not contain an ID token")
@@ -402,10 +421,10 @@ def logout(store: Store) -> bool:
                                  "client_id": acct["client_id"]})
             revoked = True
             break
-        except urllib.error.HTTPError as exc:
+        except HTTPError as exc:
             if exc.code < 500:
                 break
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, KeyError):
+        except (OSError, TimeoutError, ValueError, KeyError):
             pass
         time.sleep(1.0 * (attempt + 1))
     _clear_tokens(acct)

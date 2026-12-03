@@ -36,15 +36,21 @@ cli.py ──────────── argument parsing, subcommands (login
        agent.py       Agent: the loop, tool execution, transcript adoption, retries, accounting
        providers.py   Responses / Chat / Anthropic: transcript format + HTTP/SSE per API
        auth.py        ChatGPT sign-in (OAuth) and stored API keys (~/.tenku/auth.json)
-       wsclient.py    WebSocket mode of the Responses API (mid-turn steering)
+       net.py         httpx2 clients for every request (HTTP, WebSocket), cancelling a call, network errors
        calltrace.py   lossless record of every request/response, outside the model's reach
        shellenv.py    which environment variables bash commands get
 ```
 
 **Python 3.14+, dependencies allowed.** Upstream kept `runtime/` stdlib-only and Python 3.9-compatible so it could
-be copied into benchmark containers; this fork dropped the benchmark tooling and that rule. Much of the networking
-code (HTTP, server-sent events, the WebSocket client) is still hand-written from those days and could move to
-libraries.
+be copied into benchmark containers; this fork dropped the benchmark tooling and that rule.
+
+**Networking** goes through one library, httpx2 (the HTTP library the Anthropic SDK uses), set up in
+`runtime/net.py`: HTTP and server-sent events for the Responses and Chat Completions APIs, the WebSocket mode of the
+Responses API, MCP servers over HTTP and the ChatGPT sign-in. `net.SocketTracker` is what lets Esc cut a model call
+at once, even before the first byte arrives: httpx2 has no public way to abort a request from another thread, so
+`net.hook` registers each new socket and `cancel()` shuts them down. The SSE parser (`providers.iter_sse`) stays
+Tenku's own because the ChatGPT route answers without the Content-Type that httpx2's EventSource requires. The
+OpenAI SDK is deliberately not used: the transcript and the call trace are the APIs' raw JSON, sent and kept as is.
 
 ## A session on disk
 
@@ -130,16 +136,13 @@ interactive UI in a pseudo-terminal. Every change in behaviour comes with a test
 
 ## Open decisions (raised in review, not yet decided)
 
-1. **Hand-written networking → libraries.** HTTP and server-sent events in `runtime/providers.py`, the WebSocket
-   client `runtime/wsclient.py` and the MCP client in `mcp.py` were written stdlib-only for the old benchmark rule.
-   Libraries (for example httpx, or the official OpenAI SDK next to the Anthropic one) could replace much of it.
-2. **Gateway support** (`docs/gateway.md`, `gateway`/`gateway_route` in `session.py`): one proxy such as LiteLLM
+1. **Gateway support** (`docs/gateway.md`, `gateway`/`gateway_route` in `session.py`): one proxy such as LiteLLM
    serving several model families with one key. Remove if no gateway is used.
-3. **ChatGPT plan sign-in** (`runtime/auth.py`, OAuth): only needed with a ChatGPT subscription instead of API keys.
-4. **WebSocket mode** (`runtime/wsclient.py`): OpenAI only; lets a message steer the model mid-reply.
-5. **`tenku check`'s reasoning round trip** (`cli.reasoning_round_trip`): an OpenAI-specific live check.
-6. **Default model**: `gpt-6-astra` at high effort (`DEFAULT_CONFIG` in `runtime/agent.py`).
-7. **Command output limit**: `tool_output_max_chars` 40,000 per command (middle-truncated, full output saved).
-8. **Call trace retention**: every request is kept in full under `~/.tenku/trace/` until its session is deleted;
+2. **ChatGPT plan sign-in** (`runtime/auth.py`, OAuth): only needed with a ChatGPT subscription instead of API keys.
+3. **WebSocket mode** (`Responses.send_ws` in `runtime/providers.py`): OpenAI only; lets a message steer the model mid-reply.
+4. **`tenku check`'s reasoning round trip** (`cli.reasoning_round_trip`): an OpenAI-specific live check.
+5. **Default model**: `gpt-6-astra` at high effort (`DEFAULT_CONFIG` in `runtime/agent.py`).
+6. **Command output limit**: `tool_output_max_chars` 40,000 per command (middle-truncated, full output saved).
+7. **Call trace retention**: every request is kept in full under `~/.tenku/trace/` until its session is deleted;
    consider a retention period or an off switch.
-9. **Splitting the large files**: `ui.py` (~3,000 lines) first, e.g. one module per slash command.
+8. **Splitting the large files**: `ui.py` (~3,000 lines) first, e.g. one module per slash command.

@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Software Development",
 ]
 requires-python = ">=3.14"
-dependencies = ["prompt_toolkit>=3.0.43", "rich>=13.7", "anthropic>=1.13"]
+dependencies = ["prompt_toolkit>=3.0.43", "rich>=13.7", "anthropic>=1.13", "httpx2[ws]>=2.13"]
 
 [project.urls]
 Homepage = "https://github.com/nochinsky/tenku"

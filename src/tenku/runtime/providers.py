@@ -17,30 +17,31 @@ A normalized response is a dict with "output" (provider-native output), "usage" 
 (input_tokens incl. cached, input_tokens_details.cached_tokens / cache_write_tokens, output_tokens), "status"
 ("completed" or "incomplete"), "incomplete_details" and "model".
 
-Standard library only, except the Anthropic provider, which imports the official `anthropic` SDK when it is used.
+HTTP and WebSockets go through httpx2 (net.py); the Anthropic provider uses the official `anthropic` SDK.
 """
 from __future__ import annotations
 
 import hashlib
-import http.client
 import json
 import math
 import os
 import re
-import socket
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Iterator
 
+import httpx2
+from httpx2.websockets import WebSocketDisconnect, WebSocketNetworkError, WebSocketUpgradeError
+
 from . import auth as _auth
+from . import net
 from .calltrace import mark_cache_points
 
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
+MAX_WS_MESSAGE = 64 * 1024 * 1024        # one WebSocket event; a finished output item can carry a large payload
 
 
 class StreamFailure(Exception):
@@ -65,11 +66,12 @@ class StreamInterrupted(Exception):
 
 
 def iter_sse(lines: Any) -> Iterator[tuple[str | None, str]]:
-    """(event, data) pairs from a server-sent-events byte stream."""
+    """(event, data) pairs from server-sent-event lines (str or bytes). Kept rather than httpx2's EventSource, which
+    insists on a text/event-stream Content-Type that the ChatGPT route does not send."""
     event: str | None = None
     data: list[str] = []
     for raw in lines:
-        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        line = (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw).rstrip("\r\n")
         if not line:
             if data:
                 yield event, "\n".join(data)
@@ -310,14 +312,14 @@ class Responses:
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
         if self.steerable(agent):
-            ws = _wsclient()
             try:
                 return self.send_ws(agent, url, headers, body)
-            except ws.HandshakeError as exc:
-                if exc.status in (401, 429) or exc.status >= 500:
-                    raise HTTPStatusError(exc.status, exc.body, _retry_after(exc.headers)) from None
-                agent.fallback_http(f"WebSocket mode refused (HTTP {exc.status}).")
-            except (ws.Closed, OSError, TimeoutError) as exc:
+            except WebSocketUpgradeError as exc:
+                status, answer = exc.response.status_code, exc.response.content.decode("utf-8", "replace")
+                if status in (401, 429) or status >= 500:
+                    raise HTTPStatusError(status, answer, _retry_after(exc.response.headers)) from None
+                agent.fallback_http(f"WebSocket mode refused (HTTP {status}).")
+            except (httpx2.TransportError, WebSocketNetworkError, OSError, TimeoutError) as exc:
                 agent._check_cancel()
                 # Corporate proxies or firewalls often block WebSocket upgrades or direct TCP; fall back to HTTP SSE.
                 agent.fallback_http(f"WebSocket connection failed ({exc}).")
@@ -352,11 +354,12 @@ class Responses:
         each steered message as a user message where it went in (`_steered` lists them, so the agent takes them out
         of its inbox), and the last one's status and usage (the earlier ones are counted here). A response that ends
         in a tool call is not continued by the service: what was steered at it stays in the inbox for the next call."""
-        ws_mod = _wsclient()
-        with _SocketTracker(agent) as tracker:
+        idle = response_timeout(agent)
+        ws_url = "ws" + url[len("http"):] if url.startswith("http") else url
+        with net.SocketTracker(agent) as tracker, net.client(url, idle, tracker, websocket=True) as http, \
+                http.websocket(ws_url, headers=headers, max_message_size_bytes=MAX_WS_MESSAGE,
+                               keepalive_ping_interval_seconds=None) as ws:
             agent._last_transport = "websocket"
-            ws = ws_mod.WebSocket("ws" + url[len("http"):] if url.startswith("http") else url, headers,
-                                  timeout=response_timeout(agent), on_socket=tracker.track)
             agent._response_started = True
             request = {k: v for k, v in body.items() if k not in ("stream", "background")}
             request["type"] = "response.create"
@@ -391,9 +394,13 @@ class Responses:
                 ws.send_json(request)
                 while True:
                     try:
-                        d = ws.recv_json()
-                    except (ws_mod.Closed, OSError) as exc:
-                        raise StreamInterrupted(f"the WebSocket closed before the response finished ({exc})") from None
+                        d = ws.receive_json(timeout=idle)
+                    except TimeoutError:
+                        raise TimeoutError("no event from the WebSocket in time") from None
+                    except (WebSocketDisconnect, WebSocketNetworkError, OSError) as exc:
+                        agent._check_cancel()
+                        raise StreamInterrupted(f"the WebSocket closed before the response finished "
+                                                f"({type(exc).__name__} {exc})") from None
                     if not isinstance(d, dict):
                         continue
                     kind = str(d.get("type") or "")
@@ -448,152 +455,31 @@ class Responses:
                     state["open"] = False
                 agent._steer = None
                 agent._resp = None
-                ws.close()
+                # httpx2 reads the socket in a worker thread with no timeout, and closing a socket does not wake a
+                # read on Linux: without this, a peer that never answers the close frame keeps that thread (and so
+                # the process) alive. Shutting the socket down does wake it.
+                tracker.abort()
         result = dict(last or {})
         result["output"] = output
         result["_steered"] = consumed
         return result
 
 
-def _wsclient() -> Any:
-    from . import wsclient
-    return wsclient
-
-
-def _abort_socket(sock: Any) -> None:
-    """Wake a thread blocked in connect/handshake/recv without waiting for a socket timeout."""
-    if sock is None:
-        return
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        try:
-            sock.close()
-        except OSError:
-            pass
-
-
-class _SocketTracker:
-    """Tracks live sockets of one in-flight call so cancel() cuts it even before response headers arrive."""
-
-    def __init__(self, agent: Any) -> None:
-        self.agent = agent
-        self._lock = threading.Lock()
-        self._socks: list[Any] = []
-        self._aborted = False
-
-    def track(self, sock: Any) -> Any:
-        if sock is None:
-            return sock
-        with self._lock:
-            if self._aborted or (hasattr(self.agent, "_cancel") and self.agent._cancel.is_set()):
-                _abort_socket(sock)
-                raise OSError("cancelled")
-            self._socks.append(sock)
-        return sock
-
-    def abort(self) -> None:
-        with self._lock:
-            self._aborted = True
-            live = list(self._socks)
-        for sock in live:
-            _abort_socket(sock)
-
-    def __enter__(self) -> _SocketTracker:
-        setter = getattr(self.agent, "_set_abort", None)
-        if setter is not None:
-            setter(self.abort)
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        setter = getattr(self.agent, "_set_abort", None)
-        if setter is not None:
-            setter(None)
-
-
-def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
-    def wrap_create(orig: Any) -> Any:
-        def create(*args: Any, **kwargs: Any) -> Any:
-            return tracker.track(orig(*args, **kwargs))
-        return create
-
-    class _HTTPConn(http.client.HTTPConnection):
-        def connect(self) -> None:
-            self._create_connection = wrap_create(self._create_connection)
-            super().connect()
-
-    class _HTTPSConn(http.client.HTTPSConnection):
-        def connect(self) -> None:
-            self._create_connection = wrap_create(self._create_connection)
-            super().connect()
-            tracker.track(self.sock)
-
-    class _HTTPHandler(urllib.request.HTTPHandler):
-        def http_open(self, req: urllib.request.Request) -> Any:
-            return self.do_open(_HTTPConn, req)
-
-    class _HTTPSHandler(urllib.request.HTTPSHandler):
-        def https_open(self, req: urllib.request.Request) -> Any:
-            # Only the context: Python 3.12 dropped HTTPSHandler._check_hostname and HTTPSConnection's
-            # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
-            return self.do_open(_HTTPSConn, req, context=self._context)
-
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
-
-
-class _TrackedNetStream:
-    """Wraps an httpcore NetworkStream so raw and TLS-upgraded sockets are registered for cancel()."""
-
-    def __init__(self, inner: Any, track: Callable[[Any], Any]) -> None:
-        self._inner = inner
-        self._track = track
-        sock = getattr(inner, "_sock", None)
-        if sock is None and hasattr(inner, "get_extra_info"):
-            sock = inner.get_extra_info("socket")
-        track(sock)
-
-    def start_tls(self, *args: Any, **kwargs: Any) -> Any:
-        return _TrackedNetStream(self._inner.start_tls(*args, **kwargs), self._track)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
-
-
-def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
-    http_client = getattr(client, "_client", None)
-    if http_client is None:
-        return
-    transports = [getattr(http_client, "_transport", None)]
-    mounts = getattr(http_client, "_mounts", None)
-    if isinstance(mounts, dict):
-        transports.extend(mounts.values())
-    seen: set[int] = set()
-    for transport in transports:
-        backend = getattr(getattr(transport, "_pool", None), "_network_backend", None)
-        if backend is None or id(backend) in seen or not hasattr(backend, "connect_tcp"):
-            continue
-        seen.add(id(backend))
-        orig = backend.connect_tcp
-
-        def connect_tcp(*args: Any, _orig: Any = orig, **kwargs: Any) -> Any:
-            return _TrackedNetStream(_orig(*args, **kwargs), tracker.track)
-
-        backend.connect_tcp = connect_tcp
-
-
 def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any) -> dict[str, Any]:
     """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
-    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers=headers)
     try:
-        with _SocketTracker(agent) as tracker:
-            with _abortable_opener(tracker).open(req, timeout=response_timeout(agent)) as resp:
+        with net.SocketTracker(agent) as tracker, net.client(url, response_timeout(agent), tracker) as http:
+            with http.stream("POST", url, headers=headers, content=json.dumps(body).encode("utf-8")) as resp:
+                if resp.status_code >= 400:
+                    raise HTTPStatusError(resp.status_code, resp.read().decode("utf-8", "replace"),
+                                          _retry_after(resp.headers))
                 agent._response_started = True
                 agent._resp = resp
                 try:
                     ctype = resp.headers.get("Content-Type") or ""
                     if "event-stream" in ctype or (body.get("stream") and "json" not in ctype):
                         try:
-                            return read_stream(resp)
+                            return read_stream(resp.iter_lines())
                         except StreamFailure as exc:
                             if exc.retry_after is None:
                                 exc.retry_after = _retry_after(resp.headers)
@@ -601,8 +487,9 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
                     return json.loads(resp.read().decode("utf-8"))
                 finally:
                     agent._resp = None
-    except urllib.error.HTTPError as exc:
-        raise HTTPStatusError(exc.code, exc.read().decode("utf-8", "replace"), _retry_after(exc.headers)) from None
+    except httpx2.TransportError as exc:
+        agent._check_cancel()                     # a call cut by cancel() surfaces as a transport error
+        raise net.translate(exc) from None
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
@@ -1052,9 +939,8 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces)."""
     import anthropic
     kwargs: dict[str, Any] = {"api_key": api_key, "base_url": base_url, "max_retries": max_retries, "timeout": timeout}
-    if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
-        kwargs["http_client"] = anthropic.DefaultHttpxClient(
-            mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
+    if net.loopback(base_url):
+        kwargs["http_client"] = anthropic.DefaultHttpxClient(mounts=net.NO_PROXY_LOOPBACK)
     return anthropic.Anthropic(**kwargs)
 
 
@@ -1277,8 +1163,8 @@ class Anthropic:
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
         wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
         try:
-            with _SocketTracker(agent) as tracker:
-                _hook_httpx_sockets(client, tracker)
+            with net.SocketTracker(agent) as tracker:
+                net.hook(client, tracker)
                 with client.beta.messages.stream(**wire) as stream:
                     agent._response_started = True
                     agent._resp = stream

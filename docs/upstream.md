@@ -20,6 +20,7 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | PyPI release and nightly live-provider workflows, `docs/releasing.md`, `install.sh` | publish/install upstream's package |
 | Harbor benchmark adapter (`integrations/`), container mode (`runtime/run.sh`), `docs/benchmarks.md`, the Python 3.9 / stdlib-only rule for `runtime/` | not benchmarking; Python 3.14+ and libraries allowed |
 | Opt-in context compaction (`runtime/compaction.py`) | the model manages its own context |
+| Hand-written networking: urllib HTTP, `runtime/wsclient.py` (WebSocket) | replaced by httpx2 in `runtime/net.py`; an upstream fix to the transport will not apply as is |
 | Progress updates (`runtime/progress.py`) and the bash `description` field | extra instructions for the model; descriptions only served the browser |
 | Automatic session titles, global `~/.tenku/AGENTS.md` and `~/.tenku/skills/`, `/review` | hidden model call; instructions and skills are per project |
 

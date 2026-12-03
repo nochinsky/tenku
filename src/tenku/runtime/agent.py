@@ -21,7 +21,6 @@ import contextlib
 import errno
 import getpass
 import hashlib
-import http.client
 import json
 import os
 import random
@@ -34,8 +33,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -58,7 +55,7 @@ H = Path(os.environ.get("TENKU_SESSION", "/tenku"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
 CONNECTION_RETRY_DELAY_S = 5.0
-NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError)
+NETWORK_ERRORS = (TimeoutError, ConnectionError, OSError)      # providers raise these (net.translate)
 # Error codes that retrying cannot fix (Sign in with ChatGPT errors-and-recovery, plus API quota exhaustion).
 NON_RETRYABLE_CODES = {
     "subscription_sharing_usage_limit_exceeded", "subscription_sharing_user_not_eligible",
@@ -504,16 +501,13 @@ def _connection_problem(exc: BaseException | None) -> str:
         return "the connection was cut before the reply was finished"
     if isinstance(exc, (TimeoutError, socket.timeout)):
         return "the service did not answer in time"
-    if isinstance(exc, urllib.error.URLError):
-        reason = exc.reason
-        if isinstance(reason, ConnectionRefusedError):
-            return "the connection was refused (is the service running at that address?)"
-        if isinstance(reason, socket.gaierror):
-            return "the service's address could not be found (DNS); check the network or api_base"
-        if isinstance(reason, (TimeoutError, socket.timeout)):
-            return "the service did not answer in time"
-        return f"could not reach the service: {reason}"
-    if isinstance(exc, (ConnectionError, http.client.HTTPException)):
+    if isinstance(exc, ConnectionRefusedError):
+        return "the connection was refused (is the service running at that address?)"
+    if isinstance(exc, socket.gaierror):
+        return "the service's address could not be found (DNS); check the network or api_base"
+    if isinstance(exc, ssl.SSLError):
+        return f"could not reach the service: {exc}"
+    if isinstance(exc, ConnectionError):
         return f"the connection failed ({type(exc).__name__}: {exc})" if str(exc) else "the connection failed"
     return str(exc) if exc else "no answer"
 
@@ -524,8 +518,7 @@ LOCAL_REFUSED_TRIES = 3          # attempts at an address on this machine that r
 def refused_here(exc: BaseException, api_base: Any) -> bool:
     """A connection refused by an address on this machine (localhost, 127.x, ::1): nothing listens there."""
     from urllib.parse import urlparse
-    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-    refused = isinstance(reason, ConnectionRefusedError) or "connection refused" in str(exc).lower() \
+    refused = isinstance(exc, ConnectionRefusedError) or "connection refused" in str(exc).lower() \
         or "errno 61" in str(exc).lower() or "errno 111" in str(exc).lower()
     host = (urlparse(str(api_base or "")).hostname or "").lower()
     return refused and (host in ("localhost", "::1", "0.0.0.0") or host.startswith("127."))
@@ -580,14 +573,12 @@ def retry_delay(attempt: int) -> float:
 
 
 def connection_failure(exc: BaseException) -> bool:
-    cause = getattr(exc, "reason", exc)
-    return isinstance(cause, (ConnectionError, socket.gaierror)) or getattr(cause, "errno", None) in (
+    return isinstance(exc, (ConnectionError, socket.gaierror)) or getattr(exc, "errno", None) in (
         errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH)
 
 
 def network_error(exc: BaseException) -> bool:
-    return connection_failure(exc) or isinstance(exc, (
-        urllib.error.URLError, TimeoutError, http.client.HTTPException, ssl.SSLError))
+    return connection_failure(exc) or isinstance(exc, (TimeoutError, ssl.SSLError))
 
 
 class Cancelled(Exception):
@@ -724,12 +715,9 @@ class Agent:
                 pass
         elif resp is not None:
             try:
-                resp.fp.raw._sock.shutdown(socket.SHUT_RDWR)   # unblocks a read that is waiting on the network
+                resp.close()
             except Exception:  # noqa: BLE001
-                try:
-                    resp.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                pass
 
     def _check_cancel(self) -> None:
         if self._cancel.is_set():
