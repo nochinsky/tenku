@@ -1,12 +1,16 @@
 # Changelog
 
-All notable changes to Freehand are recorded here. The format follows
+All notable changes to Tenku (and before it, Freehand) are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-This is Tenku, a personal fork of microsoft/FreeHand, branched at upstream commit `bea8d8b` (0.1.0 plus fixes).
+## [0.2.0] - 2026-12-03
+
+The first release of Tenku, a personal fork of microsoft/FreeHand, branched at upstream commit `bea8d8b` (0.1.0
+plus fixes). Verified live against the Anthropic API (Opus 5.5 and Fable 5.2); the OpenAI routes are covered by the
+offline tests only.
 Entries below this section's "Changed" and "Removed" lists are upstream's, under its old name.
 
 ### Changed
