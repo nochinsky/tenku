@@ -41,8 +41,6 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("TENKU_HOME", str(home))
     monkeypatch.delenv("TENKU_AUTH_BASE", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)      # tests talk to fake servers only
-    # naming a session takes a model call of its own, which scripted fake servers do not expect; tests of it turn it on
-    monkeypatch.setattr("tenku.session.auto_titles", lambda: False)
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept
     monkeypatch.setattr("tenku.ui.WARM", False)
     monkeypatch.setattr("tenku.ui._models_seen", {})

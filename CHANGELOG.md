@@ -17,6 +17,8 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
   with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
+- Automatic session titles (an extra, uncounted model call after a session's first exchange) and the
+  `session_titles` setting: a session is named by the first line of your first message until you `/rename` it.
 - Progress updates (the extra "Progress updates" prompt section and the silence reminders, on by default in
   interactive sessions) and the `progress_updates` setting: the model gets the paper's prompt again.
 - The required `description` field on every bash call: it only titled steps in the removed browser.

@@ -9,7 +9,6 @@ import contextlib
 import json
 import os
 import platform
-import re
 import subprocess
 import time
 import uuid
@@ -585,61 +584,6 @@ def set_title(d: Path, title: str) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     data["title"] = title
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-
-
-TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
-                "six words, in the language the person writes in, without quotes, Markdown or a full stop. Do not "
-                "call a tool.")
-
-
-def auto_titles() -> bool:
-    return load_settings().get("session_titles", "auto") != "off"
-
-
-def auto_title(d: Path) -> str | None:
-    """Name a session after its first exchange, with one small call to its own model, and keep the name. Nothing is
-    done when the person named it already, or when the call fails: the first line of their message stays the name.
-    The model of the session never sees this call, and its tokens are not in the session's cost."""
-    import tempfile
-
-    from tenku import export
-    from tenku.runtime.agent import Agent
-    if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
-        return None
-    entries = list(export.timeline(d))
-    asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
-    said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
-    if not asked:
-        return None
-    cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(prefix="tenku-title-") as td:
-        h = Path(td) / "title"
-        h.mkdir()
-        cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False})
-        (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8")
-        agent = Agent(h)
-        agent.log_to_stderr = False
-        try:
-            agent.start()
-            text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
-            agent.items = [agent.provider.user([{"type": "input_text", "text": text}])]
-            _, calls, reply = agent.provider.digest(agent.call_model(), False)
-        except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
-            return None
-    title = clean_title(reply)
-    if not title or calls or json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
-        return None                                   # named by the person meanwhile: theirs stays
-    set_title(d, title)
-    return title
-
-
-def clean_title(reply: str) -> str:
-    line = next((x for x in (reply or "").strip().splitlines() if x.strip()), "")
-    for _ in range(2):                                # **Title: "x"**: the wrapping, the label, the wrapping again
-        line = line.strip().lstrip("#").strip().strip("*_`\"'“”‘’「」『』").strip()
-        line = re.sub(r"^(title|标题)\s*[:：]\s*", "", line, flags=re.I)
-    return line.rstrip(".。!！").strip()[:80]
 
 
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:

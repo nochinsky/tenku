@@ -438,17 +438,3 @@ def test_esc_esc_rewinds_the_conversation_and_the_files_to_before_a_message(tmp_
     assert users == ["first message"]
     assert "Rewound to before “second message”" in drv.out
 
-
-def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeypatch):
-    monkeypatch.setattr(session, "auto_titles", lambda: True)
-    srv = FakeResponses([[say("Hello from the model.")], [say("Greeting the model")]])
-    try:
-        session.save_setting("api_base", srv.url)
-        d = session.create(tmp_path, interactive=True)
-        drv = Driver(d, tmp_path)
-        drv.turn("hello there")
-        wait_until(lambda: session.info(d).get("title") == "Greeting the model", what="the name")
-        drv.quit()
-    finally:
-        srv.close()
-    assert len(srv.requests) == 2
