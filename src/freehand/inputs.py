@@ -229,7 +229,7 @@ def image_path(text: str, cwd: Path) -> Path | None:
 def run_shell(command: str, cwd: Path, max_chars: int = 40000,
               started: Any = None, output: list[bytes] | None = None) -> tuple[int, str]:
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
-    *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
+    *started* is given the process, so that it can be stopped (Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
     proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True)

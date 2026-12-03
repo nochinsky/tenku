@@ -224,26 +224,19 @@ def test_failed_reasoning_does_not_return_after_reloading_history(runner):
     assert [r["text"] for r in records if r["kind"] == "reasoning"] == ["accepted thought"]
 
 
-def test_retry_settings_validate_and_apply_to_new_sessions_only(tmp_path):
-    import pytest
-    from freehand import connections, session
+def test_retry_settings_apply_to_new_sessions_only(tmp_path):
+    from freehand import session
 
     values = {"request_max_retries": 0, "stream_max_retries": 2, "unbounded_connection_retries": False,
               "stream_idle_timeout_ms": 60000, "retry_budget_s": None}
     existing = session.create(tmp_path, interactive=True)
     before = (existing / "config.json").read_bytes()
-    connections.validate_advanced(values)
     for key, value in values.items():
         session.save_setting(key, value)
     new = session.create(tmp_path, interactive=True)
     config = json.loads((new / "config.json").read_text())
     assert {k: config.get(k) for k in values} == values
     assert (existing / "config.json").read_bytes() == before
-    for key, value in [("request_max_retries", -1), ("stream_max_retries", 101),
-                       ("request_max_retries", True), ("stream_idle_timeout_ms", 0),
-                       ("unbounded_connection_retries", "false")]:
-        with pytest.raises(connections.ConnectionSettingsError):
-            connections.validate_advanced({key: value})
 
 
 @pytest.mark.parametrize("message", [

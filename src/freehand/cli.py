@@ -810,7 +810,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     row(prob is None, "credentials",
         "configured" if prob is None else "not configured — run `freehand login` or set an API key")
     home = auth.home()
-    for fname in ("auth.json", "web.json"):
+    for fname in ("auth.json",):
         fp = home / fname
         if fp.exists():
             mode = stat.S_IMODE(fp.stat().st_mode)
@@ -822,9 +822,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     row(True, "proxy", ", ".join(proxies) if proxies else "none")
     editor = _os.environ.get("VISUAL") or _os.environ.get("EDITOR") or "unset"
     clip = ("osascript" if sys.platform == "darwin" else shutil.which("wl-paste") or shutil.which("xclip") or "none")
-    row(True, "tools", f"editor={editor}, clipboard={clip}, node={'yes' if shutil.which('node') else 'no'}")
+    row(True, "tools", f"editor={editor}, clipboard={clip}")
     # 5. Disk usage under ~/.freehand
-    sizes = {name: _dir_bytes(home / name) for name in ("sessions", "trace", "snapshots", "trash", "web.log")}
+    sizes = {name: _dir_bytes(home / name) for name in ("sessions", "trace", "snapshots", "trash")}
     total = sum(sizes.values())
     parts = ", ".join(f"{k} {_fmt_bytes(v)}" for k, v in sizes.items() if v)
     detail = f"{_fmt_bytes(total)} ({parts})" if parts else "0 B (empty)"
@@ -897,9 +897,6 @@ def cmd_gc(args: argparse.Namespace) -> int:
             if not dry and shutil.which("git") and (repo / "HEAD").exists():
                 subprocess.run(["git", f"--git-dir={repo}", "gc", "--auto", "--quiet"],
                                capture_output=True, timeout=60)
-    # 5. Rotated web.log.*
-    for old_log in sorted(home.glob("web.log.*")):
-        remove(old_log, old_log.name)
 
     if actions:
         print("\n".join(actions))

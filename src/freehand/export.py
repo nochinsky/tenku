@@ -148,7 +148,7 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
             yield {"kind": "interrupt", "ts": ev.get("ts")}
         elif kind == "reasoning":
             yield {"kind": "reasoning", "text": str(ev.get("text", "")), "ts": ev.get("ts")}
-        elif kind == "changes":                      # the files a turn changed, as the web interface recorded them
+        elif kind == "changes":                      # the files a turn changed, as the removed browser UI recorded them
             yield {"kind": "changes", "files": ev.get("files") or [], "commit": ev.get("commit"), "to": ev.get("to")}
         elif kind == "rewind":
             yield {"kind": "rewind", "users": ev.get("users")}

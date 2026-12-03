@@ -64,7 +64,7 @@ class Snapshots:
     @contextlib.contextmanager
     def _locked(self) -> Any:
         """One git at a time in the repository: across threads (the lock) and across processes (a file lock, as the
-        terminal and the browser may work in the same folder at once)."""
+        two terminals may work in the same folder at once)."""
         with self.lock:
             if self._held:
                 self._held += 1
@@ -284,17 +284,6 @@ class Snapshots:
             self._save(entries[:-1])
         return last, changes
 
-    def preview_restore_to(self, commit: str) -> list[dict[str, Any]]:
-        """The same ownership checks as rewind, without restoring files or dropping checkpoints."""
-        with self._locked():
-            entries = self.entries()
-            at = next((i for i, e in enumerate(entries) if e["commit"] == commit), len(entries))
-            safe = self.safe_changes(entries[at:])
-            if safe is None:
-                raise SnapshotError("These checkpoints have no recorded turn end. Use Git to restore reviewed files.")
-            paths = {path for _, path in safe}
-            return [file for file in self.diff(commit, max_chars=0)["files"] if file["path"] in paths]
-
     def restore_to(self, commit: str, require_end: bool = False) -> list[tuple[str, str]]:
         """Rewind: the files as they were at *commit*, which and the later checkpoints are dropped."""
         with self._locked():
@@ -306,17 +295,6 @@ class Snapshots:
             changes = self._restore(commit, safe)
             self._save(entries[:at])
         return changes
-
-    def restore_paths(self, commit: str, paths: list[str]) -> list[tuple[str, str]]:
-        """Put back only *paths*, of the files that changed since *commit*; the checkpoint stays."""
-        wanted = set(paths)
-        with self._locked():
-            return self._restore(commit, [c for c in self.changes_since(commit) if c[1] in wanted])
-
-    def restore(self, commit: str) -> list[tuple[str, str]]:
-        """Put back every file that changed since *commit*. Returns those changes."""
-        with self._locked():
-            return self._restore(commit)
 
     def _restore(self, commit: str, changes: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
         import shutil

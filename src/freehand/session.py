@@ -173,7 +173,7 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def _settings_lock() -> Iterator[None]:
-    """Serialize config.json / models.json read-modify-write across concurrent CLI and Web processes."""
+    """Serialize config.json / models.json read-modify-write across concurrent Freehand processes."""
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
@@ -420,39 +420,21 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     return config
 
 
-def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
-           project: bool = True, worktree: dict[str, Any] | None = None) -> Path:
+def create(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
-    if cwd is None:
-        project = False
-        # Outside the session: trashing its conversation must not remove files a branch still works on.
-        cwd = (auth.home() / "workspaces" / sid).resolve()
-        cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
-    # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
-    trusted_in = Path(worktree["project"]) if worktree else cwd
-    config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
-    if not project:
-        config.update(workdir=str(cwd), project_instructions=False)
+    config.setdefault("project_instructions", trust(cwd) is True)
     (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
-    info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
+    info = {"id": sid, "cwd": str(cwd), "project": str(cwd),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
-    if worktree and project:
-        info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
-                                                                 for k in ("branch", "base")})
     (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     return d
-
-
-def project_path(info: dict[str, Any]) -> str | None:
-    """The selected folder, not the working directory; older sessions were always started in a project."""
-    return info.get("project", info.get("cwd"))
 
 
 def info(d: Path) -> dict[str, Any]:
@@ -539,8 +521,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         except (FileNotFoundError, ValueError, KeyError):
             items = []
     src = info(d)
-    new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
-                 project=project_path(src) is not None)
+    new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)))
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
@@ -580,7 +561,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 
 
 def trash(d: Path) -> Path:
-    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
+    """Take a session out of every list by moving it to trash/ under Freehand's home:
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
     import fcntl
     import shutil

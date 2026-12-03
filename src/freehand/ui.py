@@ -1879,7 +1879,7 @@ class Interactive:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
-            # what the person read of a stopped reply is what the model goes on from, as in the browser
+            # what the person read of a stopped reply is what the model goes on from
             cut = self._said.strip() if len(self.agent.items) == self._said_at else ""
             kept = said_item(self.agent.provider.name, cut) if cut else None
             if kept:

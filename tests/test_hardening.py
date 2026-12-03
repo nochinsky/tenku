@@ -174,8 +174,6 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     orphan_trace = isolated_home / "trace" / "deleted-session"
     orphan_trace.mkdir(parents=True)
     (orphan_trace / "blobs.jsonl").write_text("blob\n")
-    rotated_log = isolated_home / "web.log.1"
-    rotated_log.write_text("old log\n")
     stale_snap = isolated_home / "snapshots" / "gone-1234"
     stale_snap.mkdir(parents=True)
     (stale_snap / "workdir").write_text(str(tmp_path / "does-not-exist") + "\n")
@@ -193,7 +191,7 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     assert cli.main(["gc", "--days", "30"]) == 0
     gc_out = capsys.readouterr().out
     assert "Freed" in gc_out
-    assert not old_trash.exists() and not orphan_trace.exists() and not rotated_log.exists() and not stale_snap.exists()
+    assert not old_trash.exists() and not orphan_trace.exists() and not stale_snap.exists()
 
 
 def test_models_catalog_sync_updates_context_window_and_pricing_and_stats(capsys):
@@ -295,7 +293,7 @@ def test_snapshots_batch_restore(tmp_path):
     (work / "f1.txt").mkdir()
     (work / "f1.txt" / "nested.txt").write_text("dir replaced file\n")
     (work / "added.txt").write_text("new\n")
-    snaps.restore(c1)
+    snaps.restore_to(c1)
     assert (work / "f0.txt").read_text() == "v1-0\n"
     assert (work / "f1.txt").is_file() and (work / "f1.txt").read_text() == "v1-1\n"
     assert not (work / "added.txt").exists()
