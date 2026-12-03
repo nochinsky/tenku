@@ -13,6 +13,9 @@ uv run pytest -q               # all tests, offline, about 2.5 minutes
 uv run pytest -q tests/test_runtime.py -k <name>   # one test
 ```
 
+CI (`.github/workflows/ci.yml`) runs the lint, the tests and a build on Linux and macOS for every push to `main` and
+every pull request. `gh workflow run ci.yml` starts it by hand; `gh run list` shows the results.
+
 ## Layout
 
 - Python 3.14+ everywhere. Dependencies are fine where they make the code simpler; add them to `pyproject.toml`.
