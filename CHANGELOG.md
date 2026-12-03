@@ -17,6 +17,8 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
   with the slogan "Give the model the open sky." It replaces upstream's script "f".
 
 ### Removed
+- The global instructions file `~/.tenku/AGENTS.md`: only a project's `AGENTS.md` files are loaded. Instructions
+  for every session belong in the system prompt, `src/tenku/prompt.md`.
 - Automatic session titles (an extra, uncounted model call after a session's first exchange) and the
   `session_titles` setting: a session is named by the first line of your first message until you `/rename` it.
 - Progress updates (the extra "Progress updates" prompt section and the silence reminders, on by default in

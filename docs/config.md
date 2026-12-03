@@ -6,7 +6,6 @@ Tenku keeps everything under `~/.tenku/` (or `$TENKU_HOME`).
 |---|---|
 | `config.json` | your settings: the defaults of new sessions, and how the interface looks |
 | `auth.json` | credentials (mode 0600): the ChatGPT sign-in and API keys saved with `tenku login` |
-| `AGENTS.md` | your own instructions, given to the model at the start of every session |
 | `sessions/` | one directory per session |
 | `models.json` | cached model list and context windows |
 | `history` | what you typed, for the up arrow |

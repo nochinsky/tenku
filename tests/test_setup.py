@@ -135,17 +135,15 @@ def test_a_message_without_credentials_is_kept_in_the_input_and_nothing_is_sent(
 
 
 # ---- what the first message carries -------------------------------------------------------------------------------- #
-def test_the_persons_own_instructions_come_before_the_projects(tmp_path, isolated_home):
+def test_only_the_projects_instructions_are_loaded_never_a_global_file(tmp_path, isolated_home):
     (tmp_path / "AGENTS.md").write_text("project rules")
-    plain = session.context_block(tmp_path)
-    assert "user_instructions" not in plain and "<skills>" not in plain       # nothing there, nothing added
     isolated_home.mkdir(parents=True, exist_ok=True)
-    (isolated_home / "AGENTS.md").write_text("always answer in French\n")
+    (isolated_home / "AGENTS.md").write_text("always answer in French\n")      # a global file is not read
     block = session.context_block(tmp_path)
-    mine = isolated_home / "AGENTS.md"
-    assert f'<user_instructions path="{mine}">\nalways answer in French\n</user_instructions>' in block
-    assert block.index("always answer in French") < block.index("project rules")
-    assert "always answer in French" in session.context_block(tmp_path, project=False)   # theirs, whatever the folder
+    assert f'<project_instructions path="{tmp_path / "AGENTS.md"}">\nproject rules\n</project_instructions>' in block
+    assert "French" not in block and "<skills>" not in block
+    untrusted = session.context_block(tmp_path, project=False)
+    assert "project rules" not in untrusted and "French" not in untrusted        # an untrusted folder: environment only
 
 
 def test_skills_come_only_from_a_trusted_project_and_are_named_with_their_description(

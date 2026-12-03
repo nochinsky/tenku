@@ -732,12 +732,6 @@ def environment(cwd: Path) -> str:
     return "\n".join(lines)
 
 
-def user_file() -> Path | None:
-    """The person's own instructions for every session: AGENTS.md in $TENKU_HOME."""
-    f = auth.home() / "AGENTS.md"
-    return f if f.is_file() else None
-
-
 def front_matter(text: str) -> dict[str, str]:
     """The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
     indented lines after `>` or `|`. Nothing else of YAML is read: a skill needs its name and description only."""
@@ -763,7 +757,7 @@ def front_matter(text: str) -> dict[str, str]:
 def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     """Where skills are looked for: the repository's and cwd's `.agents/skills/` and `.tenku/skills/`, and only in a
     folder the person trusts. There are no global skills: a skill describes how to do something in a project, so it
-    lives in that project (and your own instructions for every session go in ~/.tenku/AGENTS.md)."""
+    lives in that project (and what should hold in every session goes in the system prompt, prompt.md)."""
     if not project:
         return []
     dirs: list[Path] = []
@@ -790,14 +784,13 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
 
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> str:
-    """Environment and instructions, sent once at the start of a session as part of the first message: the person's
-    own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
-    folder the person does not trust, whose AGENTS.md and skills are then left out.
+    """Environment and instructions, sent once at the start of a session as part of the first message: the project's
+    AGENTS.md files, where the skills are, and which MCP servers there are. *project* is False in a folder the person
+    does not trust, whose AGENTS.md and skills are then left out. There are no global instructions files: what
+    should hold in every session belongs in the system prompt (src/tenku/prompt.md).
     Nothing is added for what is not there, so a session without these files starts as it always did."""
     parts = [f"<environment>\n{environment(cwd)}\n</environment>"]
-    mine = user_file()
-    for f, tag in ([(mine, "user_instructions")] if mine else []) + [
-            (f, "project_instructions") for f in (project_files(cwd) if project else [])]:
+    for f, tag in [(f, "project_instructions") for f in (project_files(cwd) if project else [])]:
         text = f.read_text(encoding="utf-8", errors="replace")
         if len(text) > max_chars:
             text = text[:max_chars] + f"\n…[truncated; full file: {f}]"

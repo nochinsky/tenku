@@ -114,10 +114,21 @@ A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify
 
 ## What the model is given
 
-The first message of a session carries the environment (cwd, OS, shell, date, git root), your own
-`~/.tenku/AGENTS.md` if you keep one, every `AGENTS.md` from the repository root down to the current directory
-(`CLAUDE.md` where a directory has no `AGENTS.md`), and one line per skill. The system prompt is
-[`src/tenku/prompt.md`](../src/tenku/prompt.md): seven lines.
+Two places, nothing else:
+
+- **The system prompt**, [`src/tenku/prompt.md`](../src/tenku/prompt.md) (seven lines), plus one sentence in
+  interactive sessions saying a person is on the other side. It is copied into each new session, so a change applies
+  to sessions started after it.
+- **The first message** of a session, which carries the environment (cwd, OS, shell, date, git root), every
+  `AGENTS.md` from the repository root down to the current directory (`CLAUDE.md` where a directory has no
+  `AGENTS.md`), one line per project skill, and the names of your MCP servers. The `AGENTS.md` files and skills are
+  only loaded in a folder you trust.
+
+Instructions are per project: put them in the project's `AGENTS.md` (`/init` writes one). There is no global
+instructions file; `~/.tenku/AGENTS.md` is not read. Something that should hold in every session, in every
+project, belongs in the system prompt: edit `src/tenku/prompt.md` in your checkout. With an editable install
+(`uv tool install -e .`) the change applies to new sessions right away; otherwise reinstall. Keep in mind that the
+prompt is part of the repository, so anything you put there is committed (and public if the repository is).
 
 ## Skills
 
@@ -133,8 +144,8 @@ description: Cut a release: bump the version, tag, build, publish.
 ```
 
 Skills belong to a project: Tenku looks in `.agents/skills/` and `.tenku/skills/` of the repository and of the
-current directory, and only in a folder you trust. There are no global skills; instructions you want in every
-session go in `~/.tenku/AGENTS.md`. The model is told each skill's name,
+current directory, and only in a folder you trust. There are no global skills (see [What the model is given](#what-the-model-is-given) for instructions that
+should hold in every session). The model is told each skill's name,
 description and path, and reads the file itself when a task matches; nothing of a skill is in the context until
 then. `tenku skills` (or `/skills`) lists what a session is told about. Without skills the first message is what
 it was. `/NAME` (a skill's name) asks the model to use that skill.
@@ -238,7 +249,6 @@ is off when the working directory is your home directory.
 |---|---|
 | `~/.tenku/auth.json` | credentials (mode 0600): the ChatGPT sign-in and saved API keys |
 | `~/.tenku/config.json` | your settings: every key is in [config.md](config.md) |
-| `~/.tenku/AGENTS.md` | your own instructions for every session |
 | `~/.tenku/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.tenku/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.tenku/models.json` | cached model list and context windows |
