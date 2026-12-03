@@ -13,6 +13,7 @@ Entries below this section's "Changed" and "Removed" lists are upstream's, under
 - Python 3.14 or later is required (was 3.10).
 - All networking goes through httpx2 (`runtime/net.py`): model calls over HTTP and WebSocket, MCP servers and the
   ChatGPT sign-in. The hand-written WebSocket client (`runtime/wsclient.py`) and the urllib plumbing are gone.
+- httpx2 is pinned to the 2.13 series, because cancelling a call relies on its internals.
 - The Claude provider is Tenku's own code, like the others: it no longer uses Anthropic's `anthropic` SDK, which is
   no longer a dependency (nor are the packages it brought in, such as pydantic). A stream error event from the
   Messages API (such as `overloaded_error`) is now retried like a failed stream of the other APIs.
