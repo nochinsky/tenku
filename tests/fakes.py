@@ -107,6 +107,44 @@ class FakeResponses:
         self.httpd.server_close()
 
 
+
+class Stalls:
+    """A Responses API that streams the start of a reply and then waits; the next request is answered at once."""
+
+    def __init__(self):
+        self.requests, self.stop = [], threading.Event()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                if len(outer.requests) > 1:
+                    send_sse(self, stream_events({"id": "r2", "status": "completed", "model": "fake",
+                                                  "output": [say("go on")], "usage": {}}))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for ev in ({"type": "response.created", "response": {"id": "r1", "output": []}},
+                           {"type": "response.output_text.delta", "output_index": 0, "delta": "Half of a "},
+                           {"type": "response.output_text.delta", "output_index": 0, "delta": "reply"}):
+                    self.wfile.write(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+                self.wfile.flush()
+                outer.stop.wait(20)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.stop.set()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
 def call(name, k, **args):
     return {"type": "function_call", "id": f"fc_{name}_{k}", "call_id": f"call_{name}_{k}", "name": name,
             "arguments": json.dumps(args)}

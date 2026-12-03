@@ -45,55 +45,6 @@ replaced by defaults and never written over.
 `model`, `api_base`, `api_key_env`, `auth` and `request_extra` belong to the `provider` in the same file; a session
 started with another `--provider` does not take them.
 
-### Models settings (web and desktop)
-
-**Settings → Models** manages named connections, each with its own protocol, endpoint, authentication,
-default model, effort and model-specific overrides. **Add connection** starts with a built-in service,
-ChatGPT sign-in, Ollama, LM Studio or a custom compatible endpoint. Give each connection a recognizable name;
-two connections may use the same model ID without sharing their settings.
-
-1. Choose a preset and name the connection. Expand **Connection & authentication** to edit the protocol,
-   endpoint, key variable, gateway JSON or extra request parameters. New connections show these fields immediately.
-2. Save a key, refer to an environment variable, sign in with ChatGPT through **Accounts and keys**, or use
-   no authentication for a local OpenAI-compatible server. ChatGPT sign-in requires the official Responses
-   endpoint; Anthropic Messages currently requires an API key.
-3. Save the connection. **Load models** explicitly refreshes **that saved connection's** model list, even when
-   another connection is the default. Save connection or credential changes first. Select a model or type its exact ID.
-   Discovery is not an inference request and cannot prove that a returned model will accept an inference call.
-4. Save the chosen model, then choose **Make default**. Adding or editing a non-default connection does not
-   silently change the default. A new connection can instead opt into **Use for new conversations** when saving.
-
-Selecting another saved connection edits it; it does not activate it. Switching defaults retains every connection's
-settings. The default connection cannot be deleted until another default is selected. Deleting a profile retains
-its saved keys (which may be shared) and existing conversations. Unsaved edits are confirmed before switching
-connections or service presets, and failed saves retain the draft and typed key.
-
-**Model limits & overrides** provides a connection-level context window and output token limit, plus an editor
-for exact model IDs. Each model can override effort, context window, output limit and Chat Completions request
-parameters. Empty model fields inherit the connection default; a model-specific extra-parameters object replaces
-the connection-level object rather than deep-merging it. An empty context window uses the model catalog;
-an empty output limit uses the runtime default. ChatGPT sign-in ignores the output-token request limit.
-Extra request parameters are Chat Completions only, not a generic parameter surface for every protocol.
-Custom request headers, capability declarations, pricing editors and named parameter variants are not implemented.
-
-Connection changes affect **new conversations only**; an existing conversation retains its connection snapshot,
-including gateway routes and model overrides. Picking a model in an older, different connection does not replace
-the current new-conversation default. Explicit model/effort selections in a session on the unchanged active
-connection retain the existing CLI behavior of also updating new-session defaults.
-
-Credentials are stored in `auth.json`, not profile configuration. Custom connections without an explicit key
-variable receive a separate generated variable. Environment variables take precedence over saved keys; the UI
-shows which source is used but never returns the key. An empty key field preserves the saved key. The optional
-**Remove saved key** switch applies on save: it does not unset an environment variable, and all connections and
-existing conversations sharing that variable will be affected. Credential and configuration files are separate
-writes; a configuration-write failure after a credential change is reported explicitly, not treated as an atomic save.
-
-Existing flat configuration is shown as a current connection without changing the file. The first explicit
-connection save or switch preserves it as a profile. `connections` and `active_connection` retain saved profiles;
-the active profile's fields remain at the top level for existing CLI/config workflows. **Advanced** edits that
-active connection alongside retry and shell limits. Gateway JSON still routes by model name and takes precedence
-over the endpoint. No connection discovery or inference is automatically run merely by opening Settings.
-
 ### Retries and recovery
 
 Requests use exponential backoff starting at 200 ms with ±10% jitter. Server `Retry-After` seconds or HTTP dates
@@ -106,12 +57,11 @@ wait 5, 10, 20, 40, then 60 seconds between new batches. Stop interrupts the wai
 `unbounded_connection_retries` to `false` for bounded unattended runs. A refused local endpoint stops after
 three attempts so the missing server can be fixed. A configured `retry_budget_s`, including an older session's
 300-second default, remains an additional cap on waits; it is not a wall-clock deadline. Existing sessions keep
-their saved configuration; Settings → Endpoint & gateway sets defaults for new conversations.
+their saved configuration; `~/.freehand/config.json` sets defaults for new sessions.
 
-WebSocket failures can fall back to HTTPS; the interface announces the switch. Browser/desktop and terminal
-show retry counts, waits and diagnostics. Browser reconnections restore the live retry state. Failed streamed
-blocks are removed together before a new attempt; completed tool results stay. Final errors keep the provider's
-details. The **Try again** button resends the last user message after rewinding only the conversation; files stay.
+WebSocket failures can fall back to HTTPS; the terminal announces the switch and shows retry counts, waits and
+diagnostics. Failed streamed blocks are removed together before a new attempt; completed tool results stay. Final
+errors keep the provider's details.
 
 ### Reasoning effort
 
@@ -122,15 +72,12 @@ have a numeric or named effort control. For Chat Completions, `request_extra` re
 
 ### Progress updates
 
-Interactive sessions (terminal, browser and desktop) give brief progress updates by default: one short sentence
+Interactive sessions give brief progress updates by default: one short sentence
 before the first tool call, then meaningful updates at findings, changes of direction or blockers, without narrating
-internal deliberation. The extra instructions, messages and reminders use a few more tokens; turn it off in
-**Settings → General → Progress updates**. Headless runs (`freehand -p`) and runs of the bare runtime leave it off
+internal deliberation. The extra instructions, messages and reminders use a few more tokens. Headless runs (`freehand -p`) and runs of the bare runtime leave it off
 unless their config sets it.
 
-With a conversation open, choose **This conversation and new ones** or **New conversations**. A change to a working
-conversation takes effect after its current turn; other existing conversations keep their configuration. The same
-setting can be written as `"progress_updates": true` in `~/.freehand/config.json` for new sessions, or in a session's
+The setting is `"progress_updates": true` in `~/.freehand/config.json` for new sessions, or in a session's
 `config.json` before resuming it. Set it to `false` to disable it. Sessions created before it became the default
 keep it off until it is turned on.
 
@@ -142,48 +89,16 @@ force the model to continue after a final reply. A long-running tool can delay t
 
 The bash tool's schema always has a required `description` string, whether or not progress updates are on: a
 brief, user-facing title in the person's language. The field asks for clear active voice, no repeated command text,
-flags or paths, brief descriptions for simple commands and enough context for pipes or unfamiliar options. Web and
-desktop show it during execution and in Activity. Older calls without a description still fall back to Working or the
-actual command. Inside expanded work, each step also uses the description as its title; opening that step
-reveals the full original command and output. Described steps start collapsed; failures still open automatically.
-The description never participates in command execution. The latest description stays visible between commands
-and model calls until a new description replaces it or the turn ends, so fast commands do not make it flash back
-to Working.
+flags or paths, brief descriptions for simple commands and enough context for pipes or unfamiliar options. The
+description never participates in command execution.
 No extra inference request is needed, and no reasoning summary is required.
 
 When disabled, neither the extra prompt nor new reminders are added; earlier conversation history is left intact.
 
-### Optional next-question suggestions (web and desktop)
-
-**Settings → General → Next question** is off by default and has its own cost confirmation and scope selector.
-Choose **This conversation and new ones** or **New conversations**; other existing conversations are unchanged.
-The setting is `"next_question": true` in the user or session `config.json`. It has no effect on headless or terminal
-agent runs.
-
-After a successful reply, an open conversation with an empty composer may request one short suggestion from its
-own model, using only bounded, recent user/assistant text. This is a separate inference request, not free UI
-completion: it cannot be assumed to reuse the main conversation's prompt cache. It uses the same service and
-sign-in as the conversation, and may incur extra charges or subscription usage. Its usage is **not included** in
-the conversation's token/cost counter. Cancelling cannot refund tokens already processed by the service.
-
-A suggestion appears in grey, not in the draft or transcript. Only **Tab** or **Right** accepts it into the
-editor; clicking only focuses the editor. **Enter does not accept or send a grey suggestion**. Type, attach a file,
-use an IME, press Escape or disable the feature to dismiss it. Switching conversations only hides an already-generated suggestion: returning restores
-it from that conversation's cache, with no new model request. A still-pending request is cancelled when leaving.
-An accepted suggestion still needs a normal Send/Enter.
-If you clear the editor after accepting, the same suggestion reappears without another model request. Escape
-explicitly dismisses it for this turn.
-
-Each completed turn permits at most one attempt. The service caches the result (including empty, failed and
-cancelled attempts) so reloads, reconnects and multiple tabs do not start another request for that turn. Background
-requests have no tools or hooks, do not edit the main context, do not retry, and are cancelled after 15 seconds.
-A model may return nothing when no natural follow-up is implied; suggestions are never a promise of a next task.
-
 ### Optional context compaction
 
 Context remains model-managed by default: Freehand does not summarize or remove history automatically.
-To opt into rolling automatic summaries, use **Settings → Context** in the browser or desktop app, or add this
-object to `~/.freehand/config.json` for new sessions:
+To opt into rolling automatic summaries, add this object to `~/.freehand/config.json` for new sessions:
 
 ```json
 {
@@ -280,9 +195,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `theme` | `dark`, `light`, `auto` | asked of the terminal | written by `/theme`; `auto` asks the terminal at every start |
 | `editor_mode` | `emacs`, `vim` | `emacs` | the input's keys; written by `/vim` |
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
-| `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
-| `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
-| `web_projects` | lists `added`, `hidden` | none | folders added to, and taken off, the page's projects |
+| `show_thinking` | `titles`, `full`, `off` | `titles` | written by `/thinking` |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |

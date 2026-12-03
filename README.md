@@ -43,9 +43,7 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
-Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
-**Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
-see [desktop/README.md](desktop/README.md) for build details.
+Supported platforms: **macOS and Linux**, including Linux under WSL2. Freehand is a terminal program only.
 
 On macOS or Linux:
 
@@ -74,41 +72,10 @@ cd your/project
 freehand                  # interactive session in this directory
 freehand -c               # continue the last session here
 freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
-freehand web              # the same sessions in a browser window
 ```
 
 Every command, key, slash command and setting is in [docs/usage.md](docs/usage.md) and
 [docs/config.md](docs/config.md).
-
-### Desktop app (beta)
-
-<p align="center">
-  <img src="docs/assets/desktop-demo.webp" width="900" alt="The Freehand desktop app opens with its animated logo. In the textkit project, the request 'Add a word_count function to textkit.py, with tests.' GPT-6-astra reads the code, adds the function and seven tests, runs them, and reports that all 12 tests pass.">
-  <br>
-  <sub>GPT-6-astra in the desktop app, from launch. The model's 22 seconds of work play at 2× speed.</sub>
-</p>
-
-The desktop app is optional. It puts files, changes, Git and a terminal next to the conversation, and shares its
-sessions and settings with the terminal, so a session started in one continues in the other.
-
-Unsigned preview installers (macOS Apple Silicon `.dmg`/`.zip` and Linux `.AppImage`) are available on
-[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Because signed and notarized macOS builds are not
-published yet, drag **Freehand.app** into **Applications** and clear the quarantine attribute once before opening:
-
-```bash
-xattr -cr /Applications/Freehand.app
-```
-
-Or build it from source (Node 22.12 or later, and `freehand` from [Install](#install)):
-
-```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
-```
-
-Sign in from the app, or with `freehand login`. More in [desktop/README.md](desktop/README.md),
-[docs/web-ui.md](docs/web-ui.md) and [docs/workbench.md](docs/workbench.md).
 
 ## The idea
 
@@ -135,9 +102,8 @@ For weaker models these presets are a crutch; for frontier models they become a 
 Before the task begins the model sees about 0.35K tokens and one tool. After every turn it also sees its own meter:
 context size, tokens (with the cached share), cost and elapsed time.
 
-The model-facing side stays this small on purpose. The human-facing side is complete: the desktop app (beta), a
-browser interface (`freehand web`) and a terminal interface, with streaming Markdown, interrupt, sessions and resume,
-per-turn undo, model switching, cost and context display, and HTML export.
+The model-facing side stays this small on purpose. The human-facing side is a terminal interface with streaming Markdown,
+interrupt, sessions and resume, per-turn undo, model switching, cost and context display, and HTML export.
 
 ## Results
 
@@ -188,11 +154,9 @@ boundary around Freehand, and inside it every decision is the model's.
 - Commands run as you, with your files, network, credentials and environment variables.
 - For code you do not trust, use a container or VM: [docs/container.md](docs/container.md).
 - Repository content is untrusted input. `AGENTS.md` and project skills load only in folders you have trusted.
-- No telemetry. Freehand talks only to the model service and MCP servers you configure (in the web and desktop
-  interfaces, public web links in replies also load site favicons from Google's favicon service; see
-  [docs/security.md](docs/security.md)).
+- No telemetry. Freehand talks only to the model service and MCP servers you configure.
 
-The full model, including undo, local files and the browser interface, is in [docs/security.md](docs/security.md). To
+The full model, including undo and local files, is in [docs/security.md](docs/security.md). To
 report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Development

@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Removed
+- The browser interface (`freehand web`) and the Electron desktop app, with their tests, CI jobs and release
+  workflow. Freehand is terminal-only. The `next_question` setting, used only by the browser, is gone too.
+
 ### Added
 - README translations in Japanese, Korean, French and Spanish, next to the existing Simplified Chinese one. The English
   README remains the reference.

@@ -18,8 +18,8 @@ uv run pytest -q tests/test_runtime.py -k <name>   # one test
   because it is copied into benchmark containers. Do not add a dependency or 3.10+ syntax here
   (`from __future__ import annotations` is what makes the type hints work).
 - `src/freehand/`: the command line and the interactive interface (prompt_toolkit, rich), Python 3.10+.
-- `src/freehand/control.py`, `server.py`, `web/`: the browser interface (`freehand web`). Standard library and plain
-  JavaScript, no build step and no dependency. `desktop/` is an Electron shell around it and holds no agent code.
+- Freehand is terminal-only: the browser interface (`freehand web`) and the Electron desktop app were removed. Do not
+  add a GUI or an HTTP server for people to use.
 - `src/freehand/mcp.py`: the MCP client behind `freehand mcp`. Servers are reached from bash; they are never turned
   into tools of the model.
 - `src/freehand/prompt.md`: the system prompt.

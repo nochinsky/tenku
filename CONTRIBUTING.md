@@ -52,9 +52,7 @@ repository.
 src/freehand/runtime/    stdlib-only agent loop (agent.py, providers.py, auth.py, run.sh); also runs in task containers
 src/freehand/cli.py      command line; ui.py the interactive session; tui.py the input area and pickers;
                          session.py sessions and first-message context; export.py the HTML export
-src/freehand/control.py  a session driven by a program; server.py and web/ the browser interface on top of it
 src/freehand/mcp.py      MCP client behind `freehand mcp`
-desktop/                 Electron shell around `freehand web`
 src/freehand/prompt.md   system prompt ({transcript_path} and {image_part} are filled in at startup)
 src/freehand/integrations/harbor.py   Harbor adapter for benchmark runs
 tests/                   offline tests against scripted fake model APIs
@@ -73,4 +71,4 @@ Security problems are not reported in issues: see [SECURITY.md](SECURITY.md).
 
 ## Releases
 
-See [the release checklist](docs/releasing.md) for mandatory checks, desktop dependency overrides and platform targets.
+See [the release checklist](docs/releasing.md) for mandatory checks and platform targets.

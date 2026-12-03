@@ -44,7 +44,7 @@ version = { attr = "freehand.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-freehand = ["prompt.md", "model-icons.json", "model-icons.LICENSE", "runtime/*.sh", "web/*"]
+freehand = ["prompt.md", "runtime/*.sh"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

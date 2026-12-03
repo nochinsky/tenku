@@ -800,8 +800,8 @@ def test_leaving_says_the_tokens_and_the_cost(tmp_path):
     assert bye.startswith("Session saved · 1.0K in · 50 out") and "--resume" in bye
 
 
-def test_a_reply_stopped_midway_is_kept_for_the_model_as_in_the_browser(tmp_path):
-    from test_web_server_extras import Stalls
+def test_a_reply_stopped_midway_is_kept_for_the_model(tmp_path):
+    from fakes import Stalls
     srv = Stalls()
     try:
         session.save_setting("api_base", srv.url)

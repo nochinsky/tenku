@@ -8,10 +8,90 @@ from pathlib import Path
 import re
 from typing import Any
 import uuid
+from urllib.parse import urlsplit
 
 from freehand import session
 from freehand.runtime import auth, providers
-from freehand.workbench import endpoint, require, validate_advanced
+
+
+class ConnectionSettingsError(ValueError):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def require(condition: Any, message: str, status: int = 400) -> None:
+    if not condition:
+        raise ConnectionSettingsError(message, status)
+
+
+def endpoint(value: Any) -> str:
+    require(isinstance(value, str), "An endpoint must be a URL.")
+    try:
+        parsed = urlsplit(value)
+        require(parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username
+                and not parsed.password and not parsed.query and not parsed.fragment,
+                "Use an http(s) endpoint without credentials, query parameters or fragments.")
+        require(parsed.scheme == "https" or parsed.hostname in ("127.0.0.1", "localhost", "::1"),
+                "Remote endpoints must use HTTPS. HTTP is allowed only on loopback.")
+    except ValueError:
+        raise ConnectionSettingsError("Invalid endpoint URL.") from None
+    return value.rstrip("/")
+
+
+def validate_advanced(values: dict) -> None:
+    for key, value in values.items():
+        if value is None:
+            continue
+        if key == "compaction":
+            from freehand.runtime.compaction import validate
+            validate(value)
+        elif key == "api_base":
+            endpoint(value)
+        elif key == "gateway":
+            require(isinstance(value, dict)
+                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
+                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+            endpoint(value.get("api_base"))
+            if "anthropic_api_base" in value:
+                endpoint(value["anthropic_api_base"])
+            accounts = value.get("accounts", {})
+            require(isinstance(accounts, dict) and len(accounts) <= 100
+                    and all(isinstance(k, str) and isinstance(v, str) for k, v in accounts.items()),
+                    "Gateway accounts must map model prefixes to account names.")
+            key_env = value.get("api_key_env", "OPENAI_API_KEY")
+            require(isinstance(key_env, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_env),
+                    "Choose the environment variable containing the gateway key.")
+        elif key == "provider":
+            from freehand.runtime import providers
+            require(value in (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC), "Unknown provider.")
+        elif key == "auth":
+            require(value in ("auto", "chatgpt", "api_key", "none"), "Unknown authentication method.")
+        elif key == "api_key_env":
+            require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
+                    "Choose the environment variable containing the API key.")
+        elif key in ("context_window", "max_output_tokens"):
+            require(type(value) is int and 1 <= value <= 100_000_000, f"Invalid {key} token limit.")
+        elif key == "model_options":
+            require(isinstance(value, dict) and len(value) <= 200, "Model options must be an object of model IDs.")
+            allowed = {"context_window", "max_output_tokens", "reasoning_effort", "request_extra"}
+            for model, options in value.items():
+                require(isinstance(model, str) and 0 < len(model) <= 1000 and isinstance(options, dict)
+                        and set(options) <= allowed, "Invalid model options.")
+                validate_advanced(options)
+        elif key in ("request_extra", "shell_environment_policy"):
+            require(isinstance(value, dict), f"{key} must be a JSON object.")
+        elif key in ("bash_timeout_s", "retry_budget_s"):
+            require(type(value) in (int, float) and 1 <= value <= 86400, f"{key} must be 1–86400 seconds.")
+        elif key in ("request_max_retries", "stream_max_retries"):
+            require(type(value) is int and 0 <= value <= 100, f"{key} must be 0–100 retries.")
+        elif key == "stream_idle_timeout_ms":
+            require(type(value) is int and 1 <= value <= 86400000, f"{key} must be 1–86400000 milliseconds.")
+        elif key == "unbounded_connection_retries":
+            require(type(value) is bool, f"{key} must be true or false.")
+        else:
+            require(isinstance(value, str) and len(value) <= 1000, f"Invalid {key}.")
+
 
 
 def config_of(settings: dict) -> dict:
