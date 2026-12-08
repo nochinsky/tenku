@@ -1,10 +1,17 @@
-"""A local llama.cpp server (`tenku login llamacpp`): its model and context are asked of the server, and no reasoning
-effort is sent, so the sampling and reasoning settings the server was started with apply."""
+"""A local llama.cpp server (`tenku login llamacpp`): where it is is asked first, then the model is picked from the
+ones it serves; each one's context is the one the server runs it with; no reasoning effort is sent or asked for, so
+the sampling and reasoning settings the server was started with apply. Both kinds of server are faked: one that
+serves one model, and a router (several models, loaded on demand) as llama.cpp's own answers show them."""
 from __future__ import annotations
 
-import json
+import io
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
+from types import SimpleNamespace
+
+import pytest
+from prompt_toolkit.output import DummyOutput
+from rich.console import Console
 
 from fake_providers import FakeChat
 from fakes import load_runtime, make_session, send_json
@@ -13,38 +20,61 @@ from tenku.runtime import auth
 from test_runtime import serve
 
 KEY = "local-test-key"
-MODEL = "qwen3-coder-30b"
+MODEL = "qwen4-35b"
+OTHER = "qwen4-35b-obliterated"
 
 
-def fake_llamacpp(windows=None, key=KEY):
-    """GET /v1/models as llama.cpp answers it (an Ollama-style "models" list beside "data") and GET /props. With
-    several *windows* ({model: n_ctx}) it is a router: /props answers for the model named in ?model=."""
+def fake_llamacpp(windows=None, key=KEY, router=None):
+    """GET /v1/models and GET /props as llama.cpp answers them. *windows* is {model: the --ctx-size it runs with}.
+    One model: no launch arguments listed, /props says its n_ctx. Several (a router): each entry has the arguments
+    it is started with and a context_length that is what the model was trained for, and /props for a model would
+    load it. The paths asked for are kept in .paths."""
     windows = windows or {MODEL: 32768}
+    router = len(windows) > 1 if router is None else router
+    paths = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
         def do_GET(self):
+            paths.append(self.path)
             path, _, query = self.path.partition("?")
             if self.headers.get("Authorization") != f"Bearer {key}":
                 send_json(self, 401, {"error": {"message": "Invalid API Key", "code": 401}})
             elif path == "/v1/models":
-                send_json(self, 200, {
-                    "models": [{"name": m, "model": m, "type": "model"} for m in windows],
-                    "object": "list",
-                    "data": [{"id": m, "object": "model", "owned_by": "llamacpp", "meta": {"n_ctx_train": 262144}}
-                             for m in windows]})
+                data = []
+                for n, (m, ctx) in enumerate(windows.items()):
+                    entry = {"id": m, "object": "model", "owned_by": "llamacpp", "meta": {"n_ctx_train": 1048576}}
+                    if router:
+                        entry.update(context_length=1048576, source="preset", status={
+                            "value": "loaded" if n == 0 else "unloaded",
+                            "args": ["llama-server", "--jinja", "--temperature", "1.0", "--ctx-size", str(ctx),
+                                     "--parallel", "1", "--alias", m]})
+                    data.append(entry)
+                send_json(self, 200, {"models": [{"name": m, "model": m, "type": "model"} for m in windows],
+                                      "object": "list", "data": data})
             elif path == "/props":
-                model = dict(urllib.parse.parse_qsl(query)).get("model") or next(iter(windows))
-                send_json(self, 200, {"default_generation_settings": {"n_ctx": windows[model]}})
+                model = dict(urllib.parse.parse_qsl(query)).get("model")
+                n_ctx = 0 if router and not model else windows[model or next(iter(windows))]
+                send_json(self, 200, {"default_generation_settings": {"n_ctx": n_ctx}})
             else:
                 send_json(self, 404, {"error": {"message": "not found"}})
-    return serve(Handler)
+    server, url = serve(Handler)
+    server.paths = paths
+    return server, url
 
 
-def use_server(monkeypatch, url):
-    monkeypatch.setitem(session.SERVICES, "llamacpp", {**session.SERVICES["llamacpp"], "api_base": url + "/v1"})
+def login(monkeypatch, url, **kw):
+    """`tenku login llamacpp` as the interactive /login does it, with the server at *url*."""
+    monkeypatch.setenv("LLAMACPP_API_KEY", KEY)
+    return cli.save_key("llama.cpp", "openai-chat", "LLAMACPP_API_KEY", KEY, default=True, service="llamacpp",
+                        api_base=cli.server_address(url), **kw)
+
+
+def interactive(tmp_path, **overrides):
+    d = session.create(tmp_path, interactive=True, overrides=overrides)
+    return ui.Interactive(d, tmp_path, pt_output=DummyOutput(), console=Console(file=io.StringIO(), width=120))
 
 
 def test_the_model_list_reads_llamacpps_data_not_its_ollama_style_list(isolated_home):
@@ -54,16 +84,32 @@ def test_the_model_list_reads_llamacpps_data_not_its_ollama_style_list(isolated_
         assert [m["slug"] for m in session.refresh_models(KEY, url + "/v1", "openai-chat")] == [MODEL]
     finally:
         server.shutdown()
-    # the context the server runs with, not the much larger one the model was trained for
-    assert session.context_window(MODEL) == 32768
+    assert session.model_info(MODEL)["llamacpp"] is True
 
 
-def test_login_uses_the_served_model_and_sends_no_effort(isolated_home, monkeypatch, tmp_path):
-    server, url = fake_llamacpp()
-    use_server(monkeypatch, url)
+def test_a_routers_context_is_its_launch_size_not_what_the_model_was_trained_for(isolated_home, monkeypatch):
+    server, url = fake_llamacpp({MODEL: 262144, OTHER: 131072})
     try:
-        said, other = cli.save_key("llama.cpp", "openai-chat", "LLAMACPP_API_KEY", KEY, default=True,
-                                   service="llamacpp")
+        said, _ = login(monkeypatch, url, choose=lambda slugs: OTHER)
+    finally:
+        server.shutdown()
+    assert said[-1] == "New sessions use llama.cpp." and session.read_settings()["model"] == OTHER
+    assert session.context_window(MODEL) == 262144 and session.context_window(OTHER) == 131072   # not 1048576
+    assert not [p for p in server.paths if p.startswith("/props")]      # asking would load a model just for that
+
+
+def test_launch_arguments_share_the_context_among_parallel_slots():
+    entry = {"status": {"args": ["--ctx-size", "65536", "--parallel", "4"]}}
+    assert session.llamacpp_launch_context(entry) == 16384
+    assert session.llamacpp_launch_context({"status": {"args": ["-c=8192"]}}) == 8192
+    assert session.llamacpp_launch_context({"status": {"value": "loaded"}}) is None
+    assert session.llamacpp_launch_context({}) is None
+
+
+def test_one_model_server_gets_its_context_from_props(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 32768})
+    try:
+        said, other = login(monkeypatch, url)
     finally:
         server.shutdown()
     assert not other and said[-1] == "New sessions use llama.cpp."
@@ -75,94 +121,131 @@ def test_login_uses_the_served_model_and_sends_no_effort(isolated_home, monkeypa
     assert ui.model_effort(cfg) == f"{MODEL} · server effort"
     assert KEY not in session.settings_path().read_text()          # the key is in auth.json only
 
+
+def test_nothing_but_the_conversation_is_sent(tmp_path):
     srv = FakeChat([{"content": "hello"}])
     try:
-        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model=MODEL,
+        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model="qwen3-coder",
                          reasoning_effort=None, pricing_per_token=None)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    body = srv.requests[0]
-    # qwen3 would get reasoning_effort from any other server; the local one keeps its own settings
-    assert not {"reasoning_effort", "reasoning", "thinking", "enable_thinking", "temperature", "top_p"} & set(body)
+    # qwen3 gets reasoning_effort from other servers; a local one keeps the settings it was started with
+    assert not {"reasoning_effort", "reasoning", "thinking", "enable_thinking", "temperature", "top_p"} & set(
+        srv.requests[0])
 
 
 def test_switching_away_and_back_keeps_each_connections_effort(isolated_home, monkeypatch):
     server, url = fake_llamacpp()
-    use_server(monkeypatch, url)
     session.set_default_provider("anthropic", {"api_key_env": "ANTHROPIC_API_KEY"})
     session.save_setting("reasoning_effort", "max")
     try:
-        cli.save_key("llama.cpp", "openai-chat", "LLAMACPP_API_KEY", KEY, default=True, service="llamacpp")
+        login(monkeypatch, url)
         assert session.read_settings()["reasoning_effort"] is None
         session.set_default_provider("anthropic", {"api_key_env": "ANTHROPIC_API_KEY"})
         assert session.read_settings()["reasoning_effort"] == "max"
-        session.set_default_provider("openai-chat", cli.preset_extra("llamacpp", "openai-chat"))
+        extra, _ = cli.preset_extra("llamacpp", "openai-chat", api_base=cli.server_address(url))
+        session.set_default_provider("openai-chat", extra)
         assert session.read_settings()["reasoning_effort"] is None
     finally:
         server.shutdown()
 
 
-def test_a_server_that_is_not_running_is_said_and_the_key_still_saved(isolated_home, monkeypatch):
+def test_a_server_that_is_not_there_is_said_and_the_key_and_address_kept(isolated_home, monkeypatch):
     server, url = fake_llamacpp()
     server.shutdown()
     server.server_close()
-    use_server(monkeypatch, url)
-    said, _ = cli.save_key("llama.cpp", "openai-chat", "LLAMACPP_API_KEY", KEY, default=True, service="llamacpp")
-    assert any("No model was found" in line for line in said)
+    said, _ = login(monkeypatch, url)
+    assert said[-2].startswith(f"Could not reach the server at {url}:") and "/model lists its models" in said[-2]
     assert auth.Store().api_keys()["LLAMACPP_API_KEY"] == KEY
-    assert json.loads(session.settings_path().read_text())["provider"] == "openai-chat"
+    settings = session.read_settings()
+    assert settings["provider"] == "openai-chat" and settings["api_base"] == url + "/v1"
+    assert session.saved_api_base("LLAMACPP_API_KEY") == url + "/v1"        # offered first next time
 
 
-def test_login_lists_the_servers_models_to_pick_from_with_each_ones_context(isolated_home, monkeypatch, tmp_path):
-    other = "qwen4-abliterated"
-    server, url = fake_llamacpp({MODEL: 32768, other: 65536})
-    use_server(monkeypatch, url)
-    offered = []
-
-    def choose(slugs):
-        offered.append(slugs)
-        return other
-
+def test_a_wrong_key_is_said_as_such(isolated_home, monkeypatch):
+    server, url = fake_llamacpp(key="the-right-one")
     try:
-        cli.save_key("llama.cpp", "openai-chat", "LLAMACPP_API_KEY", KEY, default=True, service="llamacpp",
-                     choose=choose)
+        said, _ = login(monkeypatch, url)
     finally:
         server.shutdown()
-    assert offered == [[MODEL, other]]
-    assert session.read_settings()["model"] == other
-    assert session.context_window(MODEL) == 32768 and session.context_window(other) == 65536
-    cfg = session.new_config(tmp_path, interactive=True)
-    assert cfg["model"] == other and cfg["context_window"] == 65536 and cfg["reasoning_effort"] is None
+    assert any(line.startswith(f"The server at {url} refused the key (HTTP 401)") for line in said)
 
 
-def test_switching_llamacpp_models_asks_no_effort_and_finds_the_window(isolated_home, monkeypatch, tmp_path):
-    other = "qwen4-abliterated"
-    server, url = fake_llamacpp({MODEL: 32768, other: 65536})
-    use_server(monkeypatch, url)
-    monkeypatch.setenv("LLAMACPP_API_KEY", KEY)
+@pytest.mark.parametrize("typed, base", [
+    ("127.0.0.1:8080", "http://127.0.0.1:8080/v1"),
+    ("192.168.1.20", "http://192.168.1.20:8080/v1"),              # llama.cpp's port when none is given
+    ("http://gpu-box:9000/", "http://gpu-box:9000/v1"),
+    ("http://gpu-box", "http://gpu-box/v1"),                       # a URL means what it says
+    ("https://llm.example.com/v1", "https://llm.example.com/v1"),
+])
+def test_an_address_is_taken_as_typed(typed, base):
+    assert cli.server_address(typed) == base
+
+
+@pytest.mark.parametrize("typed", ["", "not an address", "ftp://x"])
+def test_what_is_not_an_address_is_refused(typed):
+    with pytest.raises(ValueError):
+        cli.server_address(typed)
+
+
+def test_login_asks_where_the_server_is_then_the_key_then_the_model(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 262144, OTHER: 131072})
+    app = interactive(tmp_path)
+    asked = []
+
+    def ask(title, subtitle="", default=""):
+        asked.append(("ask", title, default))
+        return url
+    monkeypatch.setattr(app, "ask", ask)
+    monkeypatch.setattr(app, "secret", lambda title, subtitle="": asked.append(("secret", title)) or KEY)
+    monkeypatch.setattr(app, "select", lambda title, rows, **kw: asked.append(("select", title, rows)) or 1)
+    monkeypatch.setattr(app, "wait", lambda label, work, tail=None: (asked.append(("wait", label)), (True, work()))[1])
     try:
-        cli.save_key("llama.cpp", "openai-chat", "LLAMACPP_API_KEY", KEY, default=True, service="llamacpp")
-        cache = session.models_cache()
-        cache["models"][other].pop("context_window")                # as a router that had not loaded it says
-        (session.auth.home() / "models.json").write_text(json.dumps(cache))
+        app.login_key("llamacpp", default=True)
+    finally:
+        server.shutdown()
+    assert asked[0] == ("ask", "llama.cpp server address", "http://127.0.0.1:8080")
+    assert asked[1] == ("secret", "llama.cpp API key")
+    assert asked[2] == ("wait", f"Asking {url} for its models")          # the screen says what it waits for
+    assert asked[3] == ("select", "Which model?", [(MODEL, "262,144 tokens of context"),
+                                                     (OTHER, "131,072 tokens of context")])
+    assert session.read_settings()["model"] == OTHER
+
+
+def test_esc_at_the_address_changes_nothing(isolated_home, monkeypatch, tmp_path):
+    app = interactive(tmp_path)
+    monkeypatch.setattr(app, "ask", lambda *a, **k: None)
+    monkeypatch.setattr(app, "secret", lambda *a, **k: pytest.fail("the key was asked for"))
+    app.login_key("llamacpp", default=True)
+    assert "LLAMACPP_API_KEY" not in auth.Store().api_keys() and "Nothing was changed." in app.c.file.getvalue()
+
+
+def test_the_command_line_takes_the_address_as_an_option(isolated_home, monkeypatch, capsys):
+    server, url = fake_llamacpp()
+    monkeypatch.setattr(cli, "read_secret", lambda prompt: KEY)
+    monkeypatch.setenv("LLAMACPP_API_KEY", KEY)
+    args = SimpleNamespace(service="llamacpp", default=True, address=url)
+    try:
+        assert cli.login_key(args, *cli.KEY_SERVICES["llamacpp"]) == 0
+    finally:
+        server.shutdown()
+    assert session.read_settings()["api_base"] == url + "/v1" and session.read_settings()["model"] == MODEL
+    assert f"Asking {url} for its models..." in capsys.readouterr().err
+
+
+def test_switching_models_asks_no_effort_and_finds_a_missing_window(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 32768, OTHER: 65536}, router=False)    # no launch arguments listed
+    try:
+        login(monkeypatch, url, choose=lambda slugs: MODEL)
         app = interactive(tmp_path)
         asked = []
         monkeypatch.setattr(app, "select", lambda title, rows, **kw: asked.append(title))
         monkeypatch.setattr(app, "wait", lambda label, work, tail=None: (True, work()))
-        app.command(f"/model {other}")
+        app.command(f"/model {OTHER}")
     finally:
         server.shutdown()
     assert asked == []                                               # the server's settings: nothing to ask
-    assert app.agent.cfg["model"] == other and app.agent.cfg["reasoning_effort"] is None
-    assert app.agent.cfg["context_window"] == 65536 and session.context_window(other) == 65536
-    assert f"Model: {other} · server effort" in app.c.file.getvalue()
-
-
-def interactive(tmp_path, **overrides):
-    import io
-
-    from prompt_toolkit.output import DummyOutput
-    from rich.console import Console
-    d = session.create(tmp_path, interactive=True, overrides=overrides)
-    return ui.Interactive(d, tmp_path, pt_output=DummyOutput(), console=Console(file=io.StringIO(), width=120))
+    assert app.agent.cfg["model"] == OTHER and app.agent.cfg["reasoning_effort"] is None
+    assert app.agent.cfg["context_window"] == 65536 and session.context_window(OTHER) == 65536
+    assert f"Model: {OTHER} · server effort" in app.c.file.getvalue()

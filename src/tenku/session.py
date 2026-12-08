@@ -75,7 +75,7 @@ SERVICES: dict[str, dict[str, Any]] = {
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
     # The server's own sampling and reasoning settings apply: no effort is sent, and the model is the one it serves.
     "llamacpp": {"label": "llama.cpp", "provider": providers.CHAT, "api_key_env": "LLAMACPP_API_KEY",
-                 "api_base": "http://127.0.0.1:8080/v1", "reasoning_effort": None},
+                 "api_base": "http://127.0.0.1:8080/v1", "reasoning_effort": None, "ask_api_base": True},
 }
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
@@ -300,13 +300,14 @@ def models_cache() -> dict[str, Any]:
         return {}
 
 
-def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES) -> list[dict[str, Any]]:
+def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
+                   timeout: float = 60) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $TENKU_HOME/models.json."""
     if provider == providers.ANTHROPIC:
         models = [{"slug": m.get("id"), "display_name": m.get("display_name"), "context_window": m.get("max_input_tokens"),
                    "visibility": "list"} for m in providers.anthropic_models(token, api_base)]
     else:
-        data = auth.get_json(f"{api_base.rstrip('/')}/models", token)
+        data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
         listed = [m for m in data.get("data") or [] if isinstance(m, dict)]
         models = auth.plan_models(data) or [
             {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
@@ -317,8 +318,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
         for m, raw in zip(models, listed):
             if raw.get("owned_by") == "llamacpp":
                 m["llamacpp"] = True                    # its server's settings apply: no effort is asked for
-                if not m.get("context_window"):
-                    m["context_window"] = llamacpp_context(token, api_base, m["slug"] if len(listed) > 1 else None)
+                # its context_length is what the model was trained for, often far more than the server holds
+                m["context_window"] = llamacpp_launch_context(raw)
     with _settings_lock():
         known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries
         for m in models:
@@ -335,6 +336,34 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
         cache = {"fetched": time.time(), "models": known}
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
+
+
+def llamacpp_launch_context(entry: dict[str, Any]) -> int | None:
+    """The context a llama.cpp router starts a model with, from the launch arguments its model list shows (also
+    for a model not loaded yet): --ctx-size, shared by the --parallel slots. None without them (a server that
+    serves one model lists none; GET /props answers for it)."""
+    status = entry.get("status")
+    args = status.get("args") if isinstance(status, dict) else None
+    if not isinstance(args, list):
+        return None
+
+    def value(*names: str) -> int | None:
+        for i, arg in enumerate(args):
+            arg = str(arg)
+            raw = (args[i + 1] if arg in names and i + 1 < len(args)
+                   else arg.split("=", 1)[1] if arg.split("=", 1)[0] in names and "=" in arg else None)
+            if raw is not None:
+                try:
+                    return int(raw)
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    ctx = value("-c", "--ctx-size")
+    if not ctx or ctx <= 0:
+        return None
+    slots = value("-np", "--parallel") or 1
+    return ctx // slots if slots > 1 else ctx
 
 
 def llamacpp_context(token: str, api_base: str, model: str | None = None) -> int | None:
@@ -411,6 +440,16 @@ def remember_model(model: str, fields: dict[str, Any]) -> None:
         known = cache.get("models") if isinstance(cache.get("models"), dict) else {}
         known[model] = {**(known.get(model) if isinstance(known.get(model), dict) else {}), **fields}
         _atomic_write_json(auth.home() / "models.json", {**cache, "models": known})
+
+
+def saved_api_base(api_key_env: str) -> str | None:
+    """The address last set up for the service whose key is *api_key_env* (a local server's), if any."""
+    data = read_settings()
+    configs = [data] + [p.get("config") for p in (data.get("connections") or {}).values() if isinstance(p, dict)]
+    for config in configs:
+        if isinstance(config, dict) and config.get("api_key_env") == api_key_env and config.get("api_base"):
+            return str(config["api_base"])
+    return None
 
 
 def model_info(model: str) -> dict[str, Any]:

@@ -42,12 +42,14 @@ list back at any time.
 
 Claude subscriptions cannot be used; Claude models need an API key.
 
-A local [llama.cpp](https://github.com/ggml-org/llama.cpp) server: `tenku login llamacpp` asks for the key it was
-started with (`--api-key`; any text if it has none), saves it as `LLAMACPP_API_KEY`, and asks the server at
-`http://127.0.0.1:8080/v1` which models it serves (you pick one when there are several; `/model` switches later)
-and how much context each holds, which the model is told. Another address goes in `"api_base"` in
-`~/.tenku/config.json`. Start the server with `--jinja`, which tool calls need. Tenku sends no reasoning effort,
-temperature or sampling settings to it: the ones the server was started with apply, and no effort is asked for.
+A [llama.cpp](https://github.com/ggml-org/llama.cpp) server: `tenku login llamacpp` asks where it is (host:port or
+a URL; `127.0.0.1:8080` the first time, then the last one given; `--address` gives it on the command line), then
+for the key it was started with (`--api-key`; any text if it has none), saved as `LLAMACPP_API_KEY`. It asks the
+server which models it serves (you pick one when there are several; `/model` switches later) and the context each
+runs with, which the model is told: a router's launch `--ctx-size` per `--parallel` slot, or `/props` on a server
+of one model, never the larger size the model was trained for. Start the server with `--jinja`, which tool calls
+need. Tenku sends no reasoning effort, temperature or sampling settings to it: the ones the server was started with
+apply, and no effort is asked for.
 
 There is no built-in reasoning effort. Until you pick one, none is sent and the provider's server uses its own
 default; the footer says `server effort`. Switching to a model with `/model` asks for its effort, offering only the
