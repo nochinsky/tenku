@@ -23,7 +23,7 @@ tenku sessions         # list (--all), `sessions export <id> [-o page.html]`, `s
 tenku stats            # token use over the last 7 days, next to Codex and Claude Code from their local logs
 tenku doctor           # offline environment and security self-check (no API calls)
 tenku gc               # reclaim disk space under ~/.tenku (--days 30, --dry-run)
-tenku update           # upgrade with whichever tool installed Tenku
+tenku update           # update to the newest release (a source checkout: git pull)
 ```
 
 Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the one saved with
@@ -54,9 +54,8 @@ default; the footer says `server effort`. Switching to a model with `/model` ask
 levels that change what is sent for that model, with the one you last picked for it first. `/effort` changes it
 for the current model. Each pick is remembered per model, so new sessions on that model start with it.
 
-Choose a frontier model, such as GPT-6-astra, Claude Opus 5.5 or Gemini 4 Carbon. Tenku leaves the decisions to the
-model; with lower-tier models (GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the paper found each model's
-first-party harness scoring higher.
+Tenku leaves the decisions to the model, so it works best with a strong one; a smaller model may do better in a
+harness that decides more for it.
 
 `"provider": "anthropic"` in `~/.tenku/config.json` makes a provider the default, and so does
 `tenku login anthropic --default`. The first credential you add decides it by itself. A saved key is kept in

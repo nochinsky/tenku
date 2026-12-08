@@ -39,7 +39,7 @@ The design rule is **minimal for the model, complete for the human**: changes th
   compaction or approval prompt.
 - A change in behaviour comes with a test. Never call a real model API from a test.
 - The version lives in two places that must match: `__version__` in `src/tenku/__init__.py` and `VERSION` in
-  `src/tenku/runtime/agent.py`.
+  `src/tenku/runtime/agent.py`. Releases are cut as in [docs/releasing.md](docs/releasing.md).
 - Add a line under "Unreleased" in `CHANGELOG.md` for anything a user would notice.
 - Lines are at most 120 characters. Comments say why, not what.
 - Never write credentials, tokens or the contents of `~/.tenku/auth.json` to a log, transcript or test fixture.
