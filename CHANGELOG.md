@@ -6,6 +6,8 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-08
+
 ### Fixed
 - `tenku login llamacpp` asks where the server is (it assumed `127.0.0.1:8080`); `--address` gives it.
 - Setting up llama.cpp seemed to hang after the key: the server was asked with nothing on the screen for up to a
