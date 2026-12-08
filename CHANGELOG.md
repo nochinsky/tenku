@@ -6,6 +6,14 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+### Fixed
+- `tenku login llamacpp` asks where the server is (it assumed `127.0.0.1:8080`); `--address` gives it.
+- Setting up llama.cpp seemed to hang after the key: the server was asked with nothing on the screen for up to a
+  minute. A line now says what is waited for (Esc stops it), the wait is 10 seconds, and an unreachable server or a
+  refused key is said as such.
+- A llama.cpp router's models got the context they were trained for (1,048,576 for Qwen4) instead of the one the
+  server runs them with (its `--ctx-size`), and asking each model's context made the router load it.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -44,6 +45,9 @@ KEY_SERVICES = {
     "llamacpp": ("llama.cpp", providers.CHAT, "LLAMACPP_API_KEY"),
 }
 Chooser = Callable[[list[str]], "str | None"]       # picks one model of a server's list; None: the first
+Runner = Callable[[str, Callable[[], Any]], Any]     # does network work while saying what is waited for
+SERVER_TIMEOUT_S = 10                                # a local server answers at once, or is not there
+LATER = "The address and the key are saved: once the server answers, /model lists its models."
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `tenku` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Tenku harness. Call the bash tool with command "
@@ -99,7 +103,8 @@ def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
 
 
 def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
-             service: str | None = None, choose: Chooser | None = None) -> tuple[list[str], bool]:
+             service: str | None = None, choose: Chooser | None = None, api_base: str | None = None,
+             run: Runner | None = None) -> tuple[list[str], bool]:
     """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
     *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
     person, and whether another provider/service is still the default."""
@@ -111,10 +116,9 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
             f"{name} is not set in the environment."]
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
-    extra = preset_extra(service, provider, choose)
-    if provider == providers.CHAT and "api_base" in extra and not extra.get("model"):
-        said.append(f"No model was found at {extra['api_base']}; is the server running? Pick one later with /model, "
-                    'or set "model" in config.json.')
+    extra, problem = preset_extra(service, provider, choose, api_base, run)
+    if problem:
+        said.append(problem)
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
     same_service = current == provider and all(settings.get(k) == v for k, v in extra.items()
@@ -127,24 +131,67 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     return said, not same_service
 
 
-def preset_extra(service: str | None, provider: str | None, choose: Chooser | None = None) -> dict[str, Any]:
-    """The settings a service preset gives new sessions. A preset without a model (a local server) is asked which
-    ones it serves, with the key a session would use, which also caches their context windows; *choose* picks
-    one when there are several (else the first)."""
+def preset_extra(service: str | None, provider: str | None, choose: Chooser | None = None,
+                 api_base: str | None = None, run: Runner | None = None) -> tuple[dict[str, Any], str | None]:
+    """The settings a service preset gives new sessions (*api_base*: the address the person gave), and what went
+    wrong reaching the server, if anything. A preset without a model (a local server) is asked which ones it serves,
+    with the key a session would use; *choose* picks one when there are several (else the first), and only that
+    one's context is asked for: a server that loads models on demand would load every one it was asked about.
+    *run* does each network step while the screen says what is waited for."""
     from tenku import session
     preset = session.SERVICES.get(service or "") or {}
     if provider != providers.CHAT:
-        return {}
+        return {}, None
     extra = {k: preset[k] for k in ("api_base", "api_key_env", "model", "reasoning_effort") if k in preset}
-    if preset.get("api_base") and not preset.get("model"):
+    if api_base:
+        extra["api_base"] = api_base
+    if not extra.get("api_base") or preset.get("model"):
+        return extra, None
+    base = str(extra["api_base"])
+    work = run or (lambda label, fn: fn())
+    key = providers.api_key(str(preset.get("api_key_env") or "")) or ""
+    try:
+        listed = work(f"Asking {shown_address(base)} for its models",
+                      lambda: session.refresh_models(key, base, provider, timeout=SERVER_TIMEOUT_S))
+    except auth.HTTPError as exc:
+        if exc.code in (401, 403):
+            return extra, (f"The server at {shown_address(base)} refused the key (HTTP {exc.code}). Run /login (or "
+                           "`tenku login llamacpp`) again with the key the server was started with (--api-key).")
+        return extra, f"The server at {shown_address(base)} answered with an error: {exc}. {LATER}"
+    except Exception as exc:  # noqa: BLE001  (not running, a wrong address: said, and /model works later)
+        return extra, f"Could not reach the server at {shown_address(base)}: {exc or type(exc).__name__}. {LATER}"
+    slugs = [str(m["slug"]) for m in listed if m.get("slug")]
+    if not slugs:
+        return extra, f"The server at {shown_address(base)} lists no models. {LATER}"
+    model = (choose(slugs) if choose and len(slugs) > 1 else None) or slugs[0]
+    extra["model"] = model
+    if session.model_info(model).get("llamacpp") and not session.model_info(model).get("context_window"):
         try:
-            key = providers.api_key(str(preset.get("api_key_env") or "")) or ""
-            slugs = [m["slug"] for m in session.refresh_models(key, preset["api_base"], provider) if m["slug"]]
-        except Exception:  # noqa: BLE001  (not running yet: the person is told, and /model can pick one later)
-            slugs = []
-        if slugs:
-            extra["model"] = (choose(slugs) if choose and len(slugs) > 1 else None) or slugs[0]
-    return extra
+            window = work("Asking the server for the model's context",
+                          lambda: session.llamacpp_context(key, base, model if len(slugs) > 1 else None))
+        except Exception:  # noqa: BLE001  (the window is not shown; nothing else depends on it)
+            window = None
+        if window:
+            session.remember_model(model, {"context_window": window})
+    return extra, None
+
+
+def server_address(text: str) -> str:
+    """The API base for an address as typed: host, host:port or a URL, with or without /v1. A bare host gets
+    llama.cpp's port, 8080. Raises ValueError for what is not an address."""
+    typed = text.strip().rstrip("/")
+    url = urllib.parse.urlsplit(typed if "://" in typed else "http://" + typed)
+    if url.scheme not in ("http", "https") or not url.hostname or " " in typed:
+        raise ValueError(text)
+    netloc = url.netloc
+    if url.port is None and "://" not in typed:
+        netloc += ":8080"
+    path = url.path.rstrip("/")
+    return f"{url.scheme}://{netloc}{path if path.endswith('/v1') else path + '/v1'}"
+
+
+def shown_address(api_base: str) -> str:
+    return str(api_base).removesuffix("/v1")
 
 
 def choose_on_terminal(slugs: list[str]) -> str | None:
@@ -165,6 +212,22 @@ def choose_on_terminal(slugs: list[str]) -> str | None:
 
 
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
+    from tenku import session
+    preset = session.SERVICES.get(args.service or "") or {}
+    address = None
+    if preset.get("ask_api_base"):                    # a server of your own: where it is comes first
+        shown = shown_address(session.saved_api_base(name) or preset["api_base"])
+        typed = getattr(args, "address", None)
+        try:
+            if not typed and sys.stdin.isatty():
+                typed = input(f"{label} server address [{shown}]: ").strip()
+            address = server_address(typed or shown)
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 1
+        except ValueError:
+            print(f"{typed} is not an address like 192.168.1.20:8080 or http://127.0.0.1:8080.", file=sys.stderr)
+            return 1
     try:
         key = read_secret(f"{label} API key (not shown): ")
     except (EOFError, KeyboardInterrupt):
@@ -174,13 +237,12 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
         print("No key given; nothing was saved.", file=sys.stderr)
         return 1
     said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
-                                   choose=choose_on_terminal)
+                                   choose=choose_on_terminal, api_base=address,
+                                   run=lambda what, work: (print(f"{what}...", file=sys.stderr), work())[1])
     print("\n".join(said))
     if other_default:
-        from tenku import session
-        preset = session.SERVICES.get(args.service or "") or {}
         flags = f"--provider {provider}" + (
-            f" --api-base {preset['api_base']} --api-key-env {name}" if preset.get("api_base") else "")
+            f" --api-base {address or preset['api_base']} --api-key-env {name}" if preset.get("api_base") else "")
         print(f"Use it with `tenku {flags}`, or make it the default: `tenku login {args.service} --default`.")
     return 0
 
@@ -1056,6 +1118,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
+    p.add_argument("--address", help="where your server listens, for llamacpp: host:port or a URL "
+                   "(asked for when not given)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")

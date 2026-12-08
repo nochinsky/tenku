@@ -1953,9 +1953,18 @@ class Interactive:
         cfg[key] = value
         path.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
 
+    def network(self, label: str, work: Any) -> Any:
+        """Network work with a line saying what is waited for; Esc gives up on it (an error the caller reports)."""
+        done, got = self.wait(label, work)
+        if not done:
+            raise TimeoutError("you stopped waiting")
+        return got
+
     def choose_model(self, slugs: list[str]) -> str | None:
-        pick = self.select("Which model?", [(s, "") for s in slugs], subtitle="The server has these models; "
-                           "/model switches between them later.")
+        windows = {s: session.model_info(s).get("context_window") for s in slugs}
+        pick = self.select("Which model?", [(s, f"{windows[s]:,} tokens of context" if windows[s] else "")
+                                            for s in slugs],
+                           subtitle="The server has these models; /model switches between them later.")
         return slugs[pick] if pick is not None else None
 
     def ask_llamacpp_window(self, model: str) -> None:
@@ -2515,6 +2524,20 @@ class Interactive:
         store and is never printed, logged or put in the input's history. *default*: the service was picked by
         name, so new sessions use it without a second question."""
         label, provider, name = cli.KEY_SERVICES[service]
+        preset = session.SERVICES.get(service) or {}
+        address = None
+        if preset.get("ask_api_base"):                # a server of your own: where it is comes first
+            got = self.ask(f"{label} server address", "Where the server listens: host:port or a URL. Enter keeps "
+                           "the one shown.", default=cli.shown_address(session.saved_api_base(name)
+                                                                         or preset["api_base"]))
+            if got is None:
+                self.say("Nothing was changed.", "dim")
+                return
+            try:
+                address = cli.server_address(got)
+            except ValueError:
+                self.say(f"{got} is not an address like 192.168.1.20:8080 or http://127.0.0.1:8080.", "err")
+                return
         where = short_path(auth.Store().path)
         key = self.secret(f"{label} API key", f"Paste or type it; it is not shown. It is saved in {where}, which "
                                               "only your account can read.")
@@ -2522,18 +2545,18 @@ class Interactive:
             self.say("No key given; nothing was saved.", "dim")
             return
         said, other_default = cli.save_key(label, provider, name, key, default=default, service=service,
-                                           choose=self.choose_model)
+                                           choose=self.choose_model, api_base=address, run=self.network)
         del key
         self.say(f"{label} API key saved in {where}.", "ok")
         for line in said[1:]:
-            self.say(line, "dim")
+            self.say(line, "warn" if line.startswith(("Could not reach", "The server at")) else "dim")
         if os.environ.get(name):
             self.say(f"{name} is set in the environment and comes first; the saved key is used when it is not.", "dim")
         if other_default and self.select(f"Use {label} for new sessions?", [
                 ("Yes", f"new sessions use {label} and its models"),
                 ("No", f"keep the provider you have; `tenku --provider {provider}` uses this key")],
                 filterable=False) == 0:
-            extra = cli.preset_extra(service, provider, self.choose_model)
+            extra, _ = cli.preset_extra(service, provider, self.choose_model, address, self.network)
             dropped = session.set_default_provider(str(provider), extra)
             where = short_path(session.settings_path())
             gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""

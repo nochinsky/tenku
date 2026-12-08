@@ -37,15 +37,15 @@ Pick one:
 ```bash
 tenku login                 # your ChatGPT Plus or Pro plan (opens the browser)
 tenku login anthropic       # an API key: also openai, openrouter, gemini, deepseek, kimi, qwen, xai, groq, mistral, ...
-tenku login llamacpp        # a local llama.cpp server (http://127.0.0.1:8080/v1)
+tenku login llamacpp        # a llama.cpp server: asks where it is (127.0.0.1:8080 by default)
 ```
 
 Keys are asked for without being shown and kept in `~/.tenku/auth.json`, which only your account can read.
 `tenku status` shows what is set up.
 
-For llama.cpp, start the server with `--jinja` (tool calls need it). Tenku lists the models it serves for you to
-pick from and reads each one's context size; it sends no temperature, sampling or reasoning settings, so the
-server's own apply.
+For llama.cpp, start the server with `--jinja` (tool calls need it) and give its address, such as
+`192.168.1.20:8080`. Tenku lists the models it serves for you to pick from and reads the context size each runs
+with; it sends no temperature, sampling or reasoning settings, so the server's own apply.
 
 ## Use
 
