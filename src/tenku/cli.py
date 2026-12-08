@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from tenku.runtime import auth, providers
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "tenku"                 # the distribution name; the command and the package are called tenku
+REPO = "nochinsky/tenku"        # where releases come from (GitHub)
 CHECK_MODEL = "gpt-6.1-sol"          # live checks use this small model by default
 # `tenku login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
@@ -962,32 +964,55 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
-def update_command(prefix: Path, package_file: Path) -> list[str] | None:
-    """How to upgrade this installation, judged by what installed it; None for a source checkout or plain pip, which
-    have no record of where this fork came from (reinstalling from upstream would replace the fork)."""
+def update_command(prefix: Path, package_file: Path, tag: str) -> list[str] | None:
+    """How to install release *tag* over this installation, judged by what installed it; None for a source checkout
+    (updated with git pull) or plain pip, which has no record of where this fork came from."""
     if "site-packages" not in package_file.resolve().parts:
         return None
+    source = f"https://github.com/{REPO}/archive/{tag}.tar.gz"     # the release's source: no git needed
     if (prefix / "uv-receipt.toml").exists():
-        return ["uv", "tool", "upgrade", DIST]
+        return ["uv", "tool", "install", "--force", "--reinstall", "--python", "3.14", f"{DIST} @ {source}"]
     if (prefix / "pipx_metadata.json").exists():
-        return ["pipx", "upgrade", DIST]
+        return ["pipx", "install", "--force", "--python", sys._base_executable, source]
     return None
+
+
+def latest_release() -> str:
+    """The tag of the newest release on GitHub. A release is made only after CI passes on its tag."""
+    tag = auth.get_json(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=15).get("tag_name")
+    if not isinstance(tag, str) or not tag:
+        raise ValueError("GitHub named no release")
+    return tag
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
 
 
 def cmd_update(args: argparse.Namespace) -> int:
     import tenku
-    cmd = update_command(Path(sys.prefix), Path(tenku.__file__))
-    if cmd is None:
-        root = Path(tenku.__file__).resolve().parents[2]
-        if "site-packages" in root.parts:
-            print(f"Tenku {__version__} was installed with pip; reinstall it from your checkout of the fork.")
-        else:
-            print(f"Tenku {__version__} runs from a source checkout at {root}; update it with git pull.")
+    package = Path(tenku.__file__).resolve()
+    if "site-packages" not in package.parts:
+        print(f"Tenku {__version__} runs from a source checkout at {package.parents[2]}; update it with git pull "
+              "there.")
         return 0
-    if not shutil.which(cmd[0]) and not Path(cmd[0]).is_absolute():
+    try:
+        tag = latest_release()
+    except Exception as exc:  # noqa: BLE001  (offline, or GitHub's rate limit)
+        print(f"Could not look up the newest release of Tenku: {exc}", file=sys.stderr)
+        return 1
+    if version_key(tag) <= version_key(__version__):
+        print(f"Tenku {__version__} is the newest release.")
+        return 0
+    cmd = update_command(Path(sys.prefix), Path(tenku.__file__), tag)
+    if cmd is None:
+        print(f"Tenku {tag} is out. This copy was installed with pip; install it with the script instead:\n"
+              f"  curl -LsSf https://raw.githubusercontent.com/{REPO}/main/install.sh | sh")
+        return 0
+    if not shutil.which(cmd[0]):
         print(f"Tenku was installed with {cmd[0]}, which is not on PATH. Run: {' '.join(cmd)}", file=sys.stderr)
         return 1
-    print(f"Tenku {__version__}: {' '.join(cmd)}")
+    print(f"Updating Tenku {__version__} to {tag}: {' '.join(cmd)}")
     return subprocess.call(cmd)
 
 
@@ -1102,7 +1127,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
     p.set_defaults(func=cmd_gc)
-    sub.add_parser("update", help="upgrade Tenku with the tool that installed it (uv, pipx or pip)").set_defaults(
+    sub.add_parser("update", help="update Tenku to its newest release").set_defaults(
         func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
     p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")

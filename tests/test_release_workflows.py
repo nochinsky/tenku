@@ -37,3 +37,13 @@ def test_workflows_declare_least_privilege_permissions_and_pin_third_party_actio
                 assert sha_ref.search(stripped), (path.name, stripped)
 
 
+
+
+def test_a_release_is_published_only_after_the_checks_pass_on_its_tag():
+    source = (WORKFLOWS / "release.yml").read_text()
+    assert 'tags: ["v*"]' in source
+    assert "uses: ./.github/workflows/ci.yml" in job(source, "checks")
+    release = job(source, "release")
+    assert "needs: checks" in release and "contents: write" in release
+    assert "src/tenku/__init__.py" in release and "CHANGELOG.md" in release      # tag = version, notes exist
+    assert "gh release create" in release

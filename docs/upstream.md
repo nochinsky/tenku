@@ -24,6 +24,7 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | The `anthropic` SDK in the Claude provider | own request and stream reader on httpx2, like the other providers |
 | Progress updates (`runtime/progress.py`) and the bash `description` field | extra instructions for the model; descriptions only served the browser |
 | Automatic session titles, global `~/.tenku/AGENTS.md` and `~/.tenku/skills/`, `/review` | hidden model call; instructions and skills are per project |
+| The README's paper material (benchmark tables, charts, video, citation), `docs/assets/`, `THIRD_PARTY_NOTICES.md` | Freehand's results, not this fork's; still in upstream's README. An upstream README change does not apply here: the README is this fork's own |
 
 The fork was also renamed: `freehand` → `tenku` everywhere (package `src/tenku/`, command, `~/.tenku`, `TENKU_*`
 variables). An upstream fix's paths say `src/freehand/...`; `git cherry-pick` usually follows the rename, and when it
