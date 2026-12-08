@@ -6,6 +6,8 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Removed
 - The service presets for DeepSeek, Moonshot Kimi, Alibaba Qwen, Z.ai and Zhipu GLM, MiniMax, xAI (Grok), Groq and
   Mistral. Their models are still reachable through OpenRouter. `tenku login` now offers OpenAI (ChatGPT plan or API
