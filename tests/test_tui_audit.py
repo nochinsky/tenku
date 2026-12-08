@@ -227,7 +227,7 @@ def test_small_picker_keeps_the_selected_choice_and_cancel_hint_visible():
     rows = [("Continue with ChatGPT", "Open a browser and finish signing in"),
             ("Paste an OpenAI API key", "Kept locally, never shown"),
             ("Paste an Anthropic API key", "Use Claude models"),
-            ("Another service or gateway", "Configure the URL and credential")]
+            ("Another service", "OpenRouter, Gemini, a local server")]
     for selected in range(len(rows)):
         body = plain(tui.picker_body("Set up Tenku", rows, list(range(len(rows))), selected, 40,
                                     subtitle="Choose how to reach a model service from this terminal.",

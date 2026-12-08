@@ -105,7 +105,7 @@ PRICING: dict[str, dict[str, Any]] = {
     "claude-haiku-4-5": _per_million(1, 0.10, 1.25, 5),
     "claude-sonnet-4-5": _per_million(3, 0.30, 3.75, 15),
     "claude-opus-4-5": _per_million(5, 0.50, 6.25, 25),
-    # Google Gemini, DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax, xAI: input, cache read, cache write, output.
+    # Gemini, and other models OpenRouter serves: input, cache read, cache write, output.
     "gemini-4-neon": _per_million(3.00, 0.15, 3.00, 15.00),
     "gemini-4-hydrogen": _per_million(1.50, 0.075, 1.50, 7.50),
     "gemini-4-carbon": _per_million(2.00, 0.10, 2.00, 10.00),
@@ -157,8 +157,8 @@ def cached_pricing(model: str) -> dict[str, Any] | None:
 
 
 def base_model(model: Any) -> str:
-    """The model's own name without a gateway or provider prefix, for the built-in tables: gw-gpt-6-astra ->
-    gpt-6-astra, deepseek/deepseek-reasoner -> deepseek-reasoner, my-gateway-claude-opus-5-5 -> claude-opus-5-5."""
+    """The model's own name without a provider prefix, for the built-in tables: openai/gpt-6-astra -> gpt-6-astra,
+    anthropic/claude-opus-5-5 -> claude-opus-5-5, google/gemini-3-pro:free -> gemini-3-pro."""
     name = str(model or "").split("@", 1)[0]
     slug = name.rsplit("/", 1)[-1].split(":", 1)[0]
     low = slug.lower()
@@ -195,7 +195,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "shell_environment_policy": None,
     "send_reasoning": "auto",
     "request_extra": None,
-    "accounts": None,
     "retry_budget_s": None,
     "request_max_retries": 4,
     "stream_max_retries": 5,
@@ -236,11 +235,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
         "request_max_retries": "HTTP request retries (0-100, default 4)",
-        "stream_max_retries": "stream reconnection retries per transport (0-100, default 5)",
+        "stream_max_retries": "stream reconnection retries (0-100, default 5)",
         "unbounded_connection_retries": "keep waiting for failed remote connections until cancelled",
         "stream_idle_timeout_ms": "milliseconds without response data before reconnecting (default 300000)",
-        "accounts": "gateway prefix -> one account behind it, e.g. {\"gw-\": \"team-a\"}: gw-gpt-6-astra is "
-                    "requested as gw/gpt-6-astra@team-a (LiteLLM deployment names); null = the gateway picks",
     },
 }
 
@@ -643,10 +640,7 @@ class Agent:
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
-        self._steer: Any = None                        # while a steerable call runs: sends a message into it
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
-        self.steerable = False                         # set by an interface someone types into (see Responses)
-        self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
         self._inbox_lock = threading.Lock()
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
@@ -729,32 +723,15 @@ class Agent:
             raise Cancelled()
 
     def queue_message(self, text: str, images: list[dict[str, Any]] | None = None) -> None:
-        """Keep a whole message for the next call. Only text-only messages use the live steering transport."""
+        """Keep a whole message for the model's next call."""
         with self._inbox_lock:
             self._inbox.append((text, list(images or [])))
-            # Do not let a later text steer overtake an image waiting for the next call.
-            steer = self._steer if not any(parts for _, parts in self._inbox) else None
-        if steer is not None:
-            steer(text)
-
-    def steered(self, texts: list[str]) -> None:
-        """Messages the running response took in mid-turn: out of the inbox, into the journal where they went in."""
-        with self._inbox_lock:
-            for text in texts:
-                if (text, []) in self._inbox:
-                    self._inbox.remove((text, []))
-        for text in texts:
-            self.journal("user", text=text, queued=True, steered=True)
-            self.observe("delivered", text=text, steered=True)
 
     def unqueue(self, text: str) -> bool:
-        """Take back the latest matching message, unless the live transport may already have it."""
+        """Take back the latest matching message before the model's next call reads it."""
         with self._inbox_lock:
             for i in range(len(self._inbox) - 1, -1, -1):
-                queued, images = self._inbox[i]
-                if queued == text:
-                    if self._steer is not None and not images:
-                        return False
+                if self._inbox[i][0] == text:
                     del self._inbox[i]
                     return True
             return False
@@ -816,32 +793,6 @@ class Agent:
         # the API whose format transcript.json is in.
         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
-
-    def switch_api(self, model: str, provider: str, **settings: Any) -> None:
-        """Interactive, between turns: move the session to another API (a /model pick of a model that another API
-        serves, e.g. Claude after GPT through one gateway). transcript.json is converted to that API's format, earlier
-        reasoning is left out (it only verifies for the model that wrote it), and the model is told."""
-        self.load_transcript_if_edited(when="between turns")
-        old = self.provider.name
-        items = _providers.convert(self.items, old, provider)
-        if items is None:
-            raise ValueError(f"a session cannot move from {old} to {provider}; start a new one with /new")
-        before, previous = len(self.items), self.cfg.get("model")
-        self.items = items
-        self.cfg.update(model=model, provider=provider, **settings)
-        self.provider = _providers.get(provider)
-        self.load_prompt()                               # the image note names the new format
-        self.request_ends = []
-        self.edited_pending = False
-        if before:
-            self.notes.append(f"[harness] the person switched the model from {previous} to {model}. "
-                              f"{self.h / 'transcript.json'} was converted to the "
-                              f"{_providers.FORMAT_NAMES.get(provider, provider)} API format; earlier reasoning could "
-                              f"not be carried over.")
-            self.journal("api_switch", model=model, before=old, after=provider, items_before=before,
-                         items_after=len(items))
-            self.save_transcript()
-            self.save_meta()
 
     def append_note(self, text: str) -> None:
         """A harness note to the model: a developer message, on Claude a mid-conversation system message where the
@@ -1015,18 +966,11 @@ class Agent:
             self.meta["throttle_wait_s"] += wait
         return True
 
-    def fallback_http(self, detail: str) -> None:
-        self._ws_off = True
-        message = "Falling back from WebSockets to HTTPS transport."
-        self.log(f"{message} {detail}")
-        self.observe("transport_fallback", message=message, detail=detail[:2000])
-
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
         self._req, self._summary = None, ""
         self._pending_summaries = []
         self._response_started = False
-        self._last_transport = "http"
         try:
             out = self.provider.send(self, token, kind)
         except BaseException as exc:
@@ -1208,13 +1152,6 @@ class Agent:
                 raise
             self._check_cancel()
             if retries >= limit:
-                if getattr(self, "_last_transport", None) == "websocket" and not getattr(self, "_ws_off", False):
-                    if retry_after is not None:
-                        if not self._backoff(retry_after, reason, retries, status, detail, max_retries=limit):
-                            break
-                    self.fallback_http(detail or reason)
-                    retries = 0
-                    continue
                 break
             wait = retry_after if retry_after is not None else retry_delay(retries)
             if not self._backoff(wait, reason, retries, status, detail, max_retries=limit):
@@ -1535,8 +1472,6 @@ class Agent:
             except _auth.NeedLogin as exc:
                 return "error", f"{exc}"
             self.edited_pending = False      # the API accepted what we sent
-            if resp.get("_steered"):
-                self.steered(list(resp["_steered"]))
             self.account(resp)
             refused = self.handle_refusal(resp)
             if refused:

@@ -84,7 +84,7 @@ NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
-GATEWAY_DOC = "https://github.com/nochinsky/tenku/blob/main/docs/gateway.md"
+LOCAL_SERVER_DOC = "https://github.com/nochinsky/tenku/blob/main/docs/usage.md#providers"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
 ELBOW = INDENT = " │    "                              # tool output and diffs, under the thread
@@ -739,7 +739,7 @@ class Renderer:
         else:
             self.md.append(line)
 
-    def retry(self, data: dict[str, Any], *, fallback: bool = False) -> None:
+    def retry(self, data: dict[str, Any]) -> None:
         """A model call is tried again. What the failed attempt had already streamed comes off the screen (the
         retry streams the whole reply again); on the full screen the activity line says why, elsewhere a line."""
         self.spinner.stop()
@@ -762,13 +762,10 @@ class Renderer:
         attempt, maximum = data.get("attempt", 1), data.get("max_retries")
         if data.get("waiting_for_network"):
             self.retrying = "Waiting for network · " + self.retrying
-        if not fallback:
-            self.retrying += (f" · {data.get('layer', 'stream')} retry {attempt}/{maximum}" if maximum is not None
-                              else f" · attempt {attempt + 1}")
+        self.retrying += (f" · {data.get('layer', 'stream')} retry {attempt}/{maximum}" if maximum is not None
+                          else f" · attempt {attempt + 1}")
         self.retry_until = data.get("retry_at") or time.time() + float(data.get("wait_s") or 0)
-        if fallback:
-            self.notice(self.retrying, "warn")
-        elif not self.live:
+        if not self.live:
             said = f": {data['detail']}" if data.get("detail") else ""
             count = f"retry {attempt}/{maximum}" if maximum is not None else f"attempt {attempt + 1}"
             self.notice(f"⚠ {data.get('reason')}{said}; retrying in {data.get('wait_s', 0):.1f}s ({count})", "warn")
@@ -787,8 +784,6 @@ class Renderer:
             self.spinner.start("thinking")
         elif kind == "retry":
             self.retry(data)
-        elif kind == "transport_fallback":
-            self.retry({"reason": data["message"], "detail": data.get("detail", ""), "wait_s": 0}, fallback=True)
         elif kind == "stream":
             self.retrying, self.heard = None, True
             event, d = data["event"], data["data"]
@@ -1255,7 +1250,6 @@ class Interactive:
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
-        self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
         self.fresh = not self.resumed or not self.agent.items
@@ -1274,7 +1268,7 @@ class Interactive:
             self._said, self._said_at = "", len(self.agent.items)
         elif kind == "stream" and data.get("event") == "response.output_text.delta":
             self._said += (data.get("data") or {}).get("delta", "")
-        elif kind in ("retry", "transport_fallback"):
+        elif kind == "retry":
             self._said = ""                               # the call streams the whole reply again
         with self.hold_lock:
             if kind == "transcript_edit" and self.held is None and self.context_edited(data):
@@ -2304,21 +2298,6 @@ class Interactive:
                                        subtitle="Did you mean one of these?" if close else "")
                     arg = (close[pick] if pick is not None and pick < len(close)
                            else arg if pick == len(close) else "")
-            gw = self.agent.cfg.get("gateway")
-            route = session.gateway_route(arg, gw) if arg and gw else None
-            if route and route["provider"] != self.agent.provider.name:
-                had_items = bool(self.agent.items)
-                try:                                     # e.g. GPT -> Claude: the transcript changes format
-                    self.agent.switch_api(arg, **route)
-                except ValueError as exc:
-                    self.say(str(exc), "err")
-                    arg = ""
-                else:
-                    for k, v in route.items():
-                        self.set_session_config(k, v)
-                    if had_items:
-                        self.say(f"Switched to the {providers.FORMAT_NAMES[route['provider']]} API; the transcript "
-                                 "was converted and earlier reasoning left out.", "dim")
             if arg:
                 self.set_config("model", arg)
                 for key, value in session.model_changes(self.agent.cfg, arg).items():
@@ -2466,7 +2445,7 @@ class Interactive:
         rows = [("Continue with ChatGPT", "your Plus or Pro plan; opens the browser"),
                 ("Paste an OpenAI API key", "kept in auth.json, never shown"),
                 ("Paste an Anthropic API key", "for Claude models; kept the same way"),
-                ("Another service: OpenRouter, DeepSeek, Gemini…", "paste its API key; or a gateway or local server")]
+                ("Another service: OpenRouter, Gemini, llama.cpp", "or another local server")]
         pick = self.select("Set up Tenku" if missing else "Sign in", rows, filterable=False,
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
@@ -2475,17 +2454,17 @@ class Interactive:
             presets = {k: session.SERVICES.get(k, {}) for k in other}     # a local server shows its address
             rows = [(cli.KEY_SERVICES[k][0], str(presets[k].get("model") or presets[k].get("api_base") or ""))
                     for k in other]
-            rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
+            rows.append(("Another local server", "vLLM, Ollama: how to set one up"))
             got = self.select("Which service?", rows, subtitle="Its API key is asked for next and kept in auth.json.")
             if got is None:
                 return not missing
             if got < len(other):
                 self.login_key(other[got], default=True)
                 return self.adopt_credentials()
-            self.say("A gateway (LiteLLM, OpenRouter) or a local server (Ollama, vLLM) is named in "
-                     f"{short_path(session.settings_path())}: \"api_base\" and \"provider\", or \"gateway\" for one "
-                     "that serves several model families. `tenku login --key-env NAME` saves its key.\n"
-                     f"How to: docs/gateway.md · {GATEWAY_DOC}")
+            self.say("A server that speaks the OpenAI Chat Completions API (vLLM, Ollama) is named in "
+                     f"{short_path(session.settings_path())}: \"provider\": \"openai-chat\" and \"api_base\", its "
+                     "address with /v1. `tenku login --key-env NAME` saves its key, if it has one.\n"
+                     f"How to: docs/usage.md · {LOCAL_SERVER_DOC}")
             return not missing
         if pick == 0:
             self.login_chatgpt()
@@ -2840,7 +2819,7 @@ class Interactive:
             return
 
     def models(self) -> list[str]:
-        """The models to pick from. A gateway's list can take seconds: the screen says it is being fetched (and
+        """The models to pick from. A service's list can take seconds: the screen says it is being fetched (and
         what is typed meanwhile does not end up in the picker's filter); it is fetched once per API."""
         key = (self.agent.cfg.get("provider"), self.agent.cfg.get("api_base"))
         if self.model_cache.get(key):
@@ -2871,7 +2850,7 @@ def urlparse_host(api_base: Any) -> str:
     return urlparse(str(api_base or "")).netloc or "the server"
 
 
-# A gateway's model list takes seconds to fetch, and a picker that waits for it feels broken: what was fetched is
+# A service's model list can take seconds to fetch, and a picker that waits for it feels broken: what was fetched is
 # kept for the process (per service, not per key value) and shown at once, and fetched again behind it when old.
 MODELS_FRESH_S = 600
 WARM = True                                          # off in tests: a fetch nobody asked for would reach fake servers
@@ -2881,10 +2860,6 @@ _models_lock = threading.Lock()
 
 
 def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
-    gw = cfg.get("gateway")
-    if gw:
-        return ("gateway", str(gw.get("api_base") or ""), str(gw.get("api_key_env") or ""),
-                json.dumps(gw, sort_keys=True))
     return (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
             str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
 
@@ -2929,10 +2904,6 @@ def warm_models(cfg: dict[str, Any]) -> None:
 
 def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     provider = str(cfg.get("provider") or "openai-responses")
-    gw = cfg.get("gateway")
-    if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
-                                                    str(gw["api_base"]))]
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         token = auth.Store().access_token()
@@ -3067,7 +3038,7 @@ class JsonEvents:
             self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
-        elif kind in ("retry", "transport_fallback"):
+        elif kind == "retry":
             self.emit({"type": kind, **data})
 
     def close_line(self) -> None:

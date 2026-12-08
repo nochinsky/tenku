@@ -99,29 +99,6 @@ def test_another_tool_resets_the_empty_reply_count(tmp_path):
     assert meta(h)["finish_summary"] == "Finished."
 
 
-def test_an_empty_response_keeps_a_message_delivered_mid_call(tmp_path, monkeypatch):
-    h = make_session(tmp_path, "http://127.0.0.1:9", auth="none")
-    mod = load_runtime(h)
-    mod.RETRY_DELAY_S = 0.01
-    agent = mod.Agent(h)
-    agent.start()
-    sent = []
-
-    def respond():
-        sent.append(list(agent.items))
-        if len(sent) == 1:
-            agent.queue_message("also check this")
-            return {"status": "completed", "_steered": ["also check this"], "output": [
-                agent.provider.user([{"type": "input_text", "text": "also check this"}])]}
-        return {"status": "completed", "output": [say("Finished.")]}
-
-    monkeypatch.setattr(agent, "call_model", respond)
-    assert agent.submit("check this") == ("replied", "Finished.")
-    delivered = [item for item in sent[1] if "also check this" in json.dumps(item)]
-    assert len(delivered) == 1 and delivered[0]["role"] == "user"
-    assert agent.take_inbox() == []
-
-
 @pytest.mark.parametrize("kind", ["responses", "chat-json", "chat-stream", "chat-filter-json", "chat-filter-stream"])
 def test_explicit_refusals_are_not_retried_as_empty_replies(tmp_path, kind):
     if kind == "responses":

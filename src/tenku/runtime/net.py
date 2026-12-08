@@ -1,9 +1,9 @@
-"""HTTP for everything Tenku sends over the network: model APIs (HTTP and WebSocket), MCP servers, sign-in.
+"""HTTP for everything Tenku sends over the network: model APIs, MCP servers, sign-in.
 
 One library, httpx2, set up in one place:
 
-  client(url, timeout)      an httpx2.Client (WebSockets too); a loopback address (a local gateway, a test double) never goes through
-                            a proxy. `timeout` is how long any single connect or read may wait.
+  client(url, timeout)      an httpx2.Client; a loopback address (a local server, a test double) never goes through a
+                            proxy. `timeout` is how long any single connect or read may wait.
   SocketTracker(agent)      collects the sockets of one model call, so Agent.cancel() can cut it at once, even while
                             it waits for the first byte; hook(client, tracker) registers a client's new connections.
   translate(exc)            an httpx2 transport error as the built-in exception the agent's retry logic knows
@@ -27,21 +27,14 @@ def loopback(url: str) -> bool:
     return urllib.parse.urlsplit(str(url)).hostname in LOOPBACK
 
 
-def client(url: str, timeout: float, tracker: SocketTracker | None = None, websocket: bool = False) -> httpx2.Client:
+def client(url: str, timeout: float, tracker: SocketTracker | None = None) -> httpx2.Client:
     """A client for requests to *url*'s host. The system proxy settings apply (trust_env), except for loopback
     addresses: httpx mounts the proxy for every host and ignores the macOS exception list, so 127.0.0.1 would be sent
-    to the proxy. With *websocket*, a refused upgrade keeps its body (the service's error message), which httpx2
-    would otherwise close unread before raising WebSocketUpgradeError."""
-    hooks = {"response": [_read_refusal]} if websocket else None
-    c = httpx2.Client(timeout=timeout, mounts=NO_PROXY_LOOPBACK if loopback(url) else None, event_hooks=hooks)
+    to the proxy."""
+    c = httpx2.Client(timeout=timeout, mounts=NO_PROXY_LOOPBACK if loopback(url) else None)
     if tracker is not None:
         hook(c, tracker)
     return c
-
-
-def _read_refusal(resp: httpx2.Response) -> None:
-    if resp.status_code != 101:
-        resp.read()
 
 
 def translate(exc: BaseException) -> BaseException:

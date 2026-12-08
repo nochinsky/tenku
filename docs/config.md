@@ -29,14 +29,12 @@ replaced by defaults and never written over.
 | `api_key_env` | a variable name | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
-| `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
-| `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |
+| `stream_max_retries` | 0–100 | `5` | retries for interrupted responses |
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
 | `stream_idle_timeout_ms` | milliseconds | `300000` | timeout waiting for response data |
 | `retry_budget_s` | seconds or `null` | `null` | optional cap on accumulated retry waits, excluding request time |
-| `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `tenku mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
 `model`, `api_base`, `api_key_env`, `auth` and `request_extra` belong to the `provider` in the same file; a session
@@ -56,9 +54,8 @@ three attempts so the missing server can be fixed. A configured `retry_budget_s`
 300-second default, remains an additional cap on waits; it is not a wall-clock deadline. Existing sessions keep
 their saved configuration; `~/.tenku/config.json` sets defaults for new sessions.
 
-WebSocket failures can fall back to HTTPS; the terminal announces the switch and shows retry counts, waits and
-diagnostics. Failed streamed blocks are removed together before a new attempt; completed tool results stay. Final
-errors keep the provider's details.
+The terminal shows retry counts, waits and diagnostics. Failed streamed blocks are removed together before a new
+attempt; completed tool results stay. Final errors keep the provider's details.
 
 ### Reasoning effort
 

@@ -78,11 +78,11 @@ def test_status_bar_shows_used_over_window(tmp_path):
     assert "context 450.0K/500.0K (90%)" in ui.status_text(agent)
 
 
-def test_every_current_claude_model_through_a_gateway_has_its_window():
+def test_every_current_claude_model_under_a_prefix_has_its_window():
     # a model without a window has no context meter, and the model is never told how full its context is
     for name in ("claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-8", "claude-haiku-5-5"):
-        assert session.context_window(f"gw-anthropic-{name}") == 1000000, name
-    assert session.context_window("gw-anthropic-claude-haiku-4-5") == 200000
+        assert session.context_window(f"anthropic/{name}") == 1000000, name
+    assert session.context_window("anthropic/claude-haiku-4-5") == 200000
 
 
 def test_every_claude_or_gpt_model_with_a_window_has_a_price():

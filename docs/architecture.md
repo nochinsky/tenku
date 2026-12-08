@@ -36,7 +36,7 @@ cli.py ──────────── argument parsing, subcommands (login
        agent.py       Agent: the loop, tool execution, transcript adoption, retries, accounting
        providers.py   Responses / Chat / Anthropic: transcript format + HTTP/SSE per API
        auth.py        ChatGPT sign-in (OAuth) and stored API keys (~/.tenku/auth.json)
-       net.py         httpx2 clients for every request (HTTP, WebSocket), cancelling a call, network errors
+       net.py         httpx2 clients for every request, cancelling a call, network errors
        calltrace.py   lossless record of every request/response, outside the model's reach
        shellenv.py    which environment variables bash commands get
 ```
@@ -45,8 +45,8 @@ cli.py ──────────── argument parsing, subcommands (login
 be copied into benchmark containers; this fork dropped the benchmark tooling and that rule.
 
 **Networking** goes through one library, httpx2, set up in
-`runtime/net.py`: HTTP and server-sent events for the Responses and Chat Completions APIs, the WebSocket mode of the
-Responses API, MCP servers over HTTP and the ChatGPT sign-in. `net.SocketTracker` is what lets Esc cut a model call
+`runtime/net.py`: HTTP and server-sent events for the Responses, Messages and Chat Completions APIs, MCP servers
+over HTTP and the ChatGPT sign-in. `net.SocketTracker` is what lets Esc cut a model call
 at once, even before the first byte arrives: httpx2 has no public way to abort a request from another thread, so
 `net.hook` registers each new socket and `cancel()` shuts them down. The SSE parser (`providers.iter_sse`) stays
 Tenku's own because the ChatGPT route answers without the Content-Type that httpx2's EventSource requires.
@@ -79,7 +79,7 @@ cache).
 1. `load_transcript_if_edited()` — if the model (or the person, via `/context`) edited `transcript.json`, adopt it.
    If the API later rejects it (HTTP 400), `transcript.last_good.json` is restored and a `[harness]` note says why.
 2. `flush_notes()` and queued user messages are appended.
-3. `call_model()` → `provider.send()` (with retries, backoff, HTTP fallback from WebSocket; see `_send_request`,
+3. `call_model()` → `provider.send()` (with retries and backoff; see `_send_request`,
    `_backoff`, `failure_text`). Error recoveries live right in `run_turn`: unpaired tool calls, rejected images,
    reasoning items from another model.
 4. `provider.digest(resp)` → items to append, tool calls, reply text. `account(resp)` updates tokens and cost
@@ -99,17 +99,17 @@ Entry points: `Agent.run()` (headless, `task.md`), `Agent.submit(text)` (interac
 `PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic}`, looked up with `providers.get(name)`. The
 transcript stays in each API's own format, so what the model edits is exactly what is sent. The interface the loop
 uses is listed in the module docstring (`user`, `note`, `tool_result`, `digest`, `open_calls`, `pair_calls`,
-`strip_images`, `strip_reasoning`, `send`). All three are plain HTTP + server-sent events through `_post`; Responses
-also has the WebSocket mode.
-Service presets for `tenku login <service>` (OpenRouter, Gemini, DeepSeek, …) are `SERVICES` in `session.py`;
-most are the `Chat` provider with a different `api_base`.
+`strip_images`, `strip_reasoning`, `send`). All three are plain HTTP + server-sent events through `_post`.
+Service presets for `tenku login <service>` (OpenAI, Anthropic, OpenRouter, Gemini, llama.cpp) are `SERVICES` in
+`session.py`; the last three are the `Chat` provider with a different `api_base`. Any other server that speaks Chat
+Completions (vLLM, Ollama) is `"provider": "openai-chat"` with its `api_base` in config.json.
 
 ## Interactive session (ui.py)
 
 `ui.Interactive` owns one terminal session: `run()` is the main loop, `handle(text)` routes input (`/command`,
 `!shell`, or a message for the model), and `command(text)` dispatches slash commands. The command list and its help
-text are `COMMAND_GROUPS`. Turns run on a worker thread so the input stays live; Enter during a turn queues or
-steers (`Agent.queue_message`, `steered`).
+text are `COMMAND_GROUPS`. Turns run on a worker thread so the input stays live; Enter during a turn queues a
+message that the model gets with its next request (`Agent.queue_message`).
 
 ## Where to change what
 
@@ -140,14 +140,11 @@ interactive UI in a pseudo-terminal. Every change in behaviour comes with a test
 
 ## Open decisions (raised in review, not yet decided)
 
-1. **Gateway support** (`docs/gateway.md`, `gateway`/`gateway_route` in `session.py`): one proxy such as LiteLLM
-   serving several model families with one key. Remove if no gateway is used.
-2. **ChatGPT plan sign-in** (`runtime/auth.py`, OAuth): only needed with a ChatGPT subscription instead of API keys.
-3. **WebSocket mode** (`Responses.send_ws` in `runtime/providers.py`): OpenAI only; lets a message steer the model mid-reply.
-4. **`tenku check`'s reasoning round trip** (`cli.reasoning_round_trip`): an OpenAI-specific live check.
-5. **Default model**: `gpt-6-astra` (`DEFAULT_CONFIG` in `runtime/agent.py`). There is no default effort: it is
+1. **ChatGPT plan sign-in** (`runtime/auth.py`, OAuth): only needed with a ChatGPT subscription instead of API keys.
+2. **`tenku check`'s reasoning round trip** (`cli.reasoning_round_trip`): an OpenAI-specific live check.
+3. **Default model**: `gpt-6-astra` (`DEFAULT_CONFIG` in `runtime/agent.py`). There is no default effort: it is
    picked per model (`ui.effort_levels`, `session.save_model_effort`), and until then none is sent.
-6. **Command output limit**: `tool_output_max_chars` 40,000 per command (middle-truncated, full output saved).
-7. **Call trace retention**: every request is kept in full under `~/.tenku/trace/` until its session is deleted;
+4. **Command output limit**: `tool_output_max_chars` 40,000 per command (middle-truncated, full output saved).
+5. **Call trace retention**: every request is kept in full under `~/.tenku/trace/` until its session is deleted;
    consider a retention period or an off switch.
-8. **Splitting the large files**: `ui.py` (~3,000 lines) first, e.g. one module per slash command.
+6. **Splitting the large files**: `ui.py` (~3,000 lines) first, e.g. one module per slash command.

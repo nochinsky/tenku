@@ -28,9 +28,9 @@ tenku update           # update to the newest release (a source checkout: git pu
 
 Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the one saved with
 `tenku login openai`. With nothing to sign in with, an interactive session opens on the choices (continue with
-ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
-until one is there; a pasted key is typed unseen and kept in `~/.tenku/auth.json` only. `/login` brings the same
-list back at any time.
+ChatGPT, paste an OpenAI or an Anthropic API key, OpenRouter, Gemini, llama.cpp, or how to set up another local
+server) and sends nothing until one is there; a pasted key is typed unseen and kept in `~/.tenku/auth.json` only.
+`/login` brings the same list back at any time.
 
 ## Providers
 
@@ -40,7 +40,11 @@ list back at any time.
 | Anthropic Messages | `--provider anthropic` | `tenku login anthropic` or `ANTHROPIC_API_KEY` |
 | OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --api-key-env <VAR>` | the variable you name, or `tenku login --key-env <VAR>` |
 
-Claude subscriptions cannot be used; Claude models need an API key.
+Claude subscriptions cannot be used; Claude models need an API key. OpenRouter and Gemini are presets of the last
+row: `tenku login openrouter`, `tenku login gemini`. Another local server that speaks Chat Completions, such as
+[vLLM](https://docs.vllm.ai/) or Ollama, is the last row too: `"provider": "openai-chat"` and `"api_base"` (its
+address with `/v1`, e.g. `http://127.0.0.1:8000/v1`) in `~/.tenku/config.json`, and `tenku login --key-env <VAR>`
+if it needs a key.
 
 A [llama.cpp](https://github.com/ggml-org/llama.cpp) server: `tenku login llamacpp` asks where it is (host:port or
 a URL; `127.0.0.1:8080` the first time, then the last one given; `--address` gives it on the command line), then
@@ -272,14 +276,3 @@ The cost shown to you and to the model comes from a built-in table of list price
 change prices; when the table is out of date, set `pricing_per_token` in a session's `config.json`. A model the table
 does not know shows no cost rather than a wrong one. With a ChatGPT sign-in the figure is what the tokens would cost
 at API prices, not what you are charged.
-
-## Steering a running response
-
-A message you send while the model works normally waits for its next step: after the command it is running, before
-it is called again. With the GPT-6 family at OpenAI (a ChatGPT sign-in or an OpenAI API key), the interactive
-session instead uses the Responses API's WebSocket mode and send the message into the response the
-model is writing (`response.steer`). The service lets the model finish the item it is on (a paragraph of its reply,
-a thought, a tool call) and continues in a new response that has your message, so the model changes course without
-first finishing what it was doing. A response that ends in a command is not continued by the service; your message
-then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
-`true` turns it on for a gateway that supports it; headless runs never use it.

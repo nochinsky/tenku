@@ -6,8 +6,8 @@ Tenku gives a language model a short description of where it is, one tool (`bash
 context: it sees how full its context is after every step and decides itself what to keep. Everything else,
 like reading files, running tests, calling MCP servers or planning, the model does with bash.
 
-It works with ChatGPT plans, the OpenAI and Anthropic APIs, OpenRouter, Gemini, DeepSeek and other
-OpenAI-compatible services, and local models on a [llama.cpp](https://github.com/ggml-org/llama.cpp) server.
+It works with ChatGPT plans, the OpenAI, Anthropic, OpenRouter and Gemini APIs, and local models on a
+[llama.cpp](https://github.com/ggml-org/llama.cpp) server or another OpenAI-compatible one such as vLLM.
 
 > **Tenku has no sandbox.** The model's commands run as you, with your files, network and credentials, and nothing
 > asks before they run. Use it in projects you trust, or in a container or VM ([how](docs/container.md)).
@@ -36,7 +36,7 @@ Pick one:
 
 ```bash
 tenku login                 # your ChatGPT Plus or Pro plan (opens the browser)
-tenku login anthropic       # an API key: also openai, openrouter, gemini, deepseek, kimi, qwen, xai, groq, mistral, ...
+tenku login anthropic       # an API key: also openai, openrouter, gemini
 tenku login llamacpp        # a llama.cpp server: asks where it is (127.0.0.1:8080 by default)
 ```
 
@@ -73,7 +73,6 @@ Esc stops the model; Enter while it works sends a message it reads at its next s
 - [Usage](docs/usage.md): every command, key and slash command
 - [Configuration](docs/config.md): `~/.tenku/config.json`, providers, hooks, MCP servers
 - [Security](docs/security.md) and [running in a container](docs/container.md)
-- [Gateways](docs/gateway.md) such as LiteLLM, for several model families behind one key
 - [Changelog](CHANGELOG.md)
 
 ## Development
