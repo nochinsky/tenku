@@ -6,13 +6,14 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 - `tenku login llamacpp` (also under /login): a local llama.cpp server at `http://127.0.0.1:8080/v1`. Its key is saved
   as `LLAMACPP_API_KEY`; you pick one of the models it serves, each model's context size is asked of the server, and
   no reasoning effort is sent or asked for, so the server's own settings apply.
 - Switching models with `/model` asks for that model's reasoning effort, offering only the levels that change the
   request, with your last pick for it first. Picks are remembered per model; `/effort server` sends none.
-
 - `install.sh`: one line installs Tenku (and uv and Python 3.14 when missing) from the newest GitHub release on
   macOS, Linux or WSL2; `--uninstall` removes it. Releases are published by pushing a version tag
   ([docs/releasing.md](docs/releasing.md)).
