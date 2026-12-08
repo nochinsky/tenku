@@ -1540,14 +1540,26 @@ class Interactive:
                              + (f" · {share:.0%} context" if share else "") + (f" · {tail}" if tail else ""))
 
     def refresh_models_later(self) -> None:
+        """Bring the session's context window up to date in the background: from the ChatGPT plan's model list
+        once a day, and from a llama.cpp server at every start, since the context it runs a model with is its
+        own setting and changes when it is restarted with another --ctx-size."""
+        cfg = dict(self.agent.cfg)
+        model = str(cfg.get("model") or "")
+
         def work() -> None:
             try:
-                if session.models_stale() and auth.Store().has_login():
-                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    window = session.context_window(str(self.agent.cfg["model"]))
-                    if window and window != self.agent.cfg.get("context_window"):
-                        self.set_session_config("context_window", window)
-            except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
+                if session.model_info(model).get("llamacpp"):
+                    key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
+                    session.refresh_models(key, str(cfg["api_base"]), providers.CHAT, timeout=cli.SERVER_TIMEOUT_S)
+                    window = session.model_info(model).get("context_window")   # None: not known, not guessed
+                elif plan_signs(cfg) and session.models_stale():    # the ChatGPT token goes to OpenAI only
+                    session.refresh_models(auth.Store().access_token(), str(cfg["api_base"]))
+                    window = session.context_window(model) or cfg.get("context_window")
+                else:
+                    return
+                if window != self.agent.cfg.get("context_window") and self.agent.cfg.get("model") == model:
+                    self.set_session_config("context_window", window)
+            except Exception:  # noqa: BLE001  (offline, signed out, the server is off: what is known stays)
                 pass
         threading.Thread(target=work, name="tenku-models", daemon=True).start()
 

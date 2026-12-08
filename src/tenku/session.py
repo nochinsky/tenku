@@ -320,6 +320,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                 m["llamacpp"] = True                    # its server's settings apply: no effort is asked for
                 # its context_length is what the model was trained for, often far more than the server holds
                 m["context_window"] = llamacpp_launch_context(raw)
+                if m["context_window"] is None and len(listed) == 1:   # one model, no router: /props is its own
+                    m["context_window"] = llamacpp_context(token, api_base)
     with _settings_lock():
         known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries
         for m in models:
@@ -328,6 +330,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             prev = known.get(m["slug"]) if isinstance(known.get(m["slug"]), dict) else {}
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
                                                        "input_modalities", "llamacpp") if m.get(k) is not None}}
+            if m.get("llamacpp") and m.get("context_window") is None:
+                merged.pop("context_window", None)      # what was cached before may be the trained size
             levels = [lv.get("effort") if isinstance(lv, dict) else lv
                       for lv in m.get("supported_reasoning_levels") or []]
             if levels and all(isinstance(lv, str) for lv in levels):
