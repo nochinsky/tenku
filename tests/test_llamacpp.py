@@ -5,6 +5,7 @@ serves one model, and a router (several models, loaded on demand) as llama.cpp's
 from __future__ import annotations
 
 import io
+import json
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 from types import SimpleNamespace
@@ -31,7 +32,7 @@ def fake_llamacpp(windows=None, key=KEY, router=None):
     load it. The paths asked for are kept in .paths."""
     windows = windows or {MODEL: 32768}
     router = len(windows) > 1 if router is None else router
-    paths = []
+    paths, auth_headers = [], []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -39,6 +40,7 @@ def fake_llamacpp(windows=None, key=KEY, router=None):
 
         def do_GET(self):
             paths.append(self.path)
+            auth_headers.append(self.headers.get("Authorization"))
             path, _, query = self.path.partition("?")
             if self.headers.get("Authorization") != f"Bearer {key}":
                 send_json(self, 401, {"error": {"message": "Invalid API Key", "code": 401}})
@@ -61,7 +63,7 @@ def fake_llamacpp(windows=None, key=KEY, router=None):
             else:
                 send_json(self, 404, {"error": {"message": "not found"}})
     server, url = serve(Handler)
-    server.paths = paths
+    server.paths, server.auth = paths, auth_headers
     return server, url
 
 
@@ -249,3 +251,57 @@ def test_switching_models_asks_no_effort_and_finds_a_missing_window(isolated_hom
     assert app.agent.cfg["model"] == OTHER and app.agent.cfg["reasoning_effort"] is None
     assert app.agent.cfg["context_window"] == 65536 and session.context_window(OTHER) == 65536
     assert f"Model: {OTHER} · server effort" in app.c.file.getvalue()
+
+
+def started(monkeypatch, tmp_path):
+    """An interactive session whose background work runs at once, so its outcome can be checked."""
+    real = ui.threading.Thread
+
+    def thread(target, name=None, **kw):
+        return SimpleNamespace(start=target) if name == "tenku-models" else real(target=target, name=name, **kw)
+    monkeypatch.setattr(ui.threading, "Thread", thread)
+    return interactive(tmp_path)
+
+
+def test_a_stale_context_is_corrected_when_a_session_starts(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 262144, OTHER: 131072})
+    try:
+        login(monkeypatch, url, choose=lambda slugs: MODEL)
+        session.remember_model(MODEL, {"context_window": 1048576})     # as Tenku 0.3.0 cached it
+        app = started(monkeypatch, tmp_path)
+        assert app.agent.cfg["context_window"] == 1048576               # what the session was made with
+        app.refresh_models_later()
+    finally:
+        server.shutdown()
+    assert app.agent.cfg["context_window"] == 262144 and session.context_window(MODEL) == 262144
+    assert json.loads((app.dir / "config.json").read_text())["context_window"] == 262144
+
+
+def test_a_single_model_servers_context_is_refreshed_from_props(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 32768})
+    try:
+        login(monkeypatch, url)
+        session.remember_model(MODEL, {"context_window": 1048576})
+        app = started(monkeypatch, tmp_path)
+        app.refresh_models_later()
+    finally:
+        server.shutdown()
+    assert app.agent.cfg["context_window"] == 32768
+
+
+def test_the_chatgpt_sign_in_never_reaches_a_llamacpp_server(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 262144, OTHER: 131072})
+    monkeypatch.setattr(auth.Store, "has_login", lambda self: True)
+    monkeypatch.setattr(auth.Store, "access_token", lambda self: "chatgpt-access-token")
+    try:
+        login(monkeypatch, url, choose=lambda slugs: MODEL)
+        session.remember_model(MODEL, {"llamacpp": False})              # not known as llama.cpp: no refresh
+        cache = session.models_cache()
+        (session.auth.home() / "models.json").write_text(json.dumps({**cache, "fetched": 0}))   # a day old
+        app = started(monkeypatch, tmp_path)
+        app.refresh_models_later()
+        session.remember_model(MODEL, {"llamacpp": True})               # known: refreshed with its own key
+        app.refresh_models_later()
+    finally:
+        server.shutdown()
+    assert server.auth and set(server.auth) == {f"Bearer {KEY}"}
