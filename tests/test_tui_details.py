@@ -281,7 +281,10 @@ def test_a_model_name_the_service_does_not_list_is_asked_about_not_saved(tmp_pat
         time.sleep(0.3)
         drv.send("\r")                                               # the closest name
         wait_until(lambda: drv.app.agent.cfg["model"] == "gpt-5-mini", what="the name meant")
-        wait_until(lambda: drv.app.prompt.app.is_running, what="the prompt")
+        wait_until(lambda: drv.app.asking == "Reasoning effort for gpt-5-mini", what="its effort")
+        time.sleep(0.3)
+        drv.send("\r")
+        wait_until(lambda: drv.app.prompt.app.is_running and not drv.app.asking, what="the prompt")
         drv.send("/model bogus-xyz\r")
         wait_until(lambda: not drv.app.prompt.app.is_running, what="the second question")
         time.sleep(0.3)

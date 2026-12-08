@@ -74,7 +74,8 @@ def activate(data: dict, cid: str) -> None:
 
 def switch_provider(settings: dict, name: str, extra: dict) -> tuple[dict, list[str]]:
     data = materialize(settings)
-    config = {"provider": name, **{k: v for k, v in extra.items() if v is not None}}
+    # A null effort is kept: it means none is sent, and the server's own setting applies (a local llama.cpp).
+    config = {"provider": name, **{k: v for k, v in extra.items() if v is not None or k == "reasoning_effort"}}
     changed = identity(config) != identity(config_of(data))
     dropped = [k for k in session.PROVIDER_SETTINGS if k in data and k not in extra] if changed else []
     found = next((cid for cid, p in data["connections"].items()

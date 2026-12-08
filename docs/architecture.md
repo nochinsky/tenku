@@ -145,7 +145,8 @@ interactive UI in a pseudo-terminal. Every change in behaviour comes with a test
 2. **ChatGPT plan sign-in** (`runtime/auth.py`, OAuth): only needed with a ChatGPT subscription instead of API keys.
 3. **WebSocket mode** (`Responses.send_ws` in `runtime/providers.py`): OpenAI only; lets a message steer the model mid-reply.
 4. **`tenku check`'s reasoning round trip** (`cli.reasoning_round_trip`): an OpenAI-specific live check.
-5. **Default model**: `gpt-6-astra` at high effort (`DEFAULT_CONFIG` in `runtime/agent.py`).
+5. **Default model**: `gpt-6-astra` (`DEFAULT_CONFIG` in `runtime/agent.py`). There is no default effort: it is
+   picked per model (`ui.effort_levels`, `session.save_model_effort`), and until then none is sent.
 6. **Command output limit**: `tool_output_max_chars` 40,000 per command (middle-truncated, full output saved).
 7. **Call trace retention**: every request is kept in full under `~/.tenku/trace/` until its session is deleted;
    consider a retention period or an off switch.

@@ -178,7 +178,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auth": "auto",
     "stream": True,
     "prompt_cache_key": True,
-    "reasoning_effort": "high",
+    "reasoning_effort": None,
     "reasoning_summary": None,
     "max_output_tokens": None,
     "parallel_tool_calls": True,
@@ -211,7 +211,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
-        "reasoning_effort": "low | medium | high: reasoning effort of every model call",
+        "reasoning_effort": "low | medium | high | xhigh | max: reasoning effort of every model call; null = none "
+                            "sent, the provider's server decides",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",

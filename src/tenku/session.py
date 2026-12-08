@@ -11,6 +11,7 @@ import os
 import platform
 import subprocess
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any, Iterator
@@ -72,6 +73,9 @@ SERVICES: dict[str, dict[str, Any]] = {
              "api_base": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     "mistral": {"label": "Mistral", "provider": providers.CHAT, "api_key_env": "MISTRAL_API_KEY",
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
+    # The server's own sampling and reasoning settings apply: no effort is sent, and the model is the one it serves.
+    "llamacpp": {"label": "llama.cpp", "provider": providers.CHAT, "api_key_env": "LLAMACPP_API_KEY",
+                 "api_base": "http://127.0.0.1:8080/v1", "reasoning_effort": None},
 }
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
@@ -212,7 +216,8 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     defaults = config.get("model_defaults") or {}
     changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra")}
     changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
-    changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
+    # a null effort that was picked (none sent) counts; other null options mean "the connection's default"
+    changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None or k == "reasoning_effort"})
     if not changed.get("context_window"):
         changed["context_window"] = context_window(model)
     return changed
@@ -231,17 +236,23 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
     """A model selected in an older connection must not overwrite a different new-session default."""
     with _settings_lock():
         data = read_settings()
-        if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
+        if not same_connection(config, data):
             return
-        if config.get("gateway") != data.get("gateway"):
-            return
-        if not config.get("gateway"):
-            from tenku.connections import identity
-            if identity(config) != identity(data):
-                return
         data[key] = value
         sync_connection(data)
         write_settings(data)
+
+
+def same_connection(config: dict[str, Any], data: dict[str, Any]) -> bool:
+    """Whether a session with *config* belongs to the connection the settings *data* now have active."""
+    if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
+        return False
+    if config.get("gateway") != data.get("gateway"):
+        return False
+    if not config.get("gateway"):
+        from tenku.connections import identity
+        return identity(config) == identity(data)
+    return True
 
 
 def set_default_provider(name: str, extra: dict[str, Any] | None = None) -> list[str]:
@@ -296,12 +307,18 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                    "visibility": "list"} for m in providers.anthropic_models(token, api_base)]
     else:
         data = auth.get_json(f"{api_base.rstrip('/')}/models", token)
-        models = data.get("models") or [
+        listed = [m for m in data.get("data") or [] if isinstance(m, dict)]
+        models = auth.plan_models(data) or [
             {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
              "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
                                 or m.get("input_token_limit") or (m.get("top_provider") or {}).get("context_length"))}
-            for m in data.get("data") or [] if isinstance(m, dict)
+            for m in listed
         ]
+        for m, raw in zip(models, listed):
+            if raw.get("owned_by") == "llamacpp":
+                m["llamacpp"] = True                    # its server's settings apply: no effort is asked for
+                if not m.get("context_window"):
+                    m["context_window"] = llamacpp_context(token, api_base, m["slug"] if len(listed) > 1 else None)
     with _settings_lock():
         known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries
         for m in models:
@@ -309,11 +326,30 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                 continue
             prev = known.get(m["slug"]) if isinstance(known.get(m["slug"]), dict) else {}
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
-                                                       "input_modalities") if m.get(k) is not None}}
+                                                       "input_modalities", "llamacpp") if m.get(k) is not None}}
+            levels = [lv.get("effort") if isinstance(lv, dict) else lv
+                      for lv in m.get("supported_reasoning_levels") or []]
+            if levels and all(isinstance(lv, str) for lv in levels):
+                merged["reasoning_levels"] = levels             # the plan's list says which efforts a model takes
             known[m["slug"]] = merged
         cache = {"fetched": time.time(), "models": known}
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
+
+
+def llamacpp_context(token: str, api_base: str, model: str | None = None) -> int | None:
+    """The context a llama.cpp server runs a model with (its -c, per slot), from GET /props. Its model list only
+    has the size the model was trained for, which can be far larger than what the server holds."""
+    url = api_base.rstrip("/").removesuffix("/v1") + "/props"
+    if model:
+        url += "?" + urllib.parse.urlencode({"model": model})
+    try:
+        props = auth.get_json(url, token, timeout=10)
+    except Exception:  # noqa: BLE001  (an older server, or a router whose model is not loaded: no window shown)
+        return None
+    settings = props.get("default_generation_settings") if isinstance(props, dict) else None
+    n_ctx = (settings or {}).get("n_ctx") if isinstance(settings, dict) else None
+    return int(n_ctx) if isinstance(n_ctx, int) and n_ctx > 0 else None
 
 
 def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
@@ -366,6 +402,36 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
 
 def models_stale() -> bool:
     return time.time() - float(models_cache().get("fetched") or 0) > MODELS_TTL_S
+
+
+def remember_model(model: str, fields: dict[str, Any]) -> None:
+    """Add what was learnt about *model* to models.json, beside what the model lists said."""
+    with _settings_lock():
+        cache = models_cache()
+        known = cache.get("models") if isinstance(cache.get("models"), dict) else {}
+        known[model] = {**(known.get(model) if isinstance(known.get(model), dict) else {}), **fields}
+        _atomic_write_json(auth.home() / "models.json", {**cache, "models": known})
+
+
+def model_info(model: str) -> dict[str, Any]:
+    """What the model lists said about *model* (models.json), or {}."""
+    found = (models_cache().get("models") or {}).get(model)
+    return found if isinstance(found, dict) else {}
+
+
+def save_model_effort(config: dict[str, Any], model: str, effort: str | None) -> None:
+    """Remember the effort picked for *model* in this connection's model_options, so the next switch to it offers
+    it first and new sessions on it start with it. None: none is sent, the provider's server decides."""
+    with _settings_lock():
+        data = read_settings()
+        if not same_connection(config, data):
+            return
+        options = data.get("model_options") if isinstance(data.get("model_options"), dict) else {}
+        entry = options.get(model) if isinstance(options.get(model), dict) else {}
+        options[model] = {**entry, "reasoning_effort": effort}
+        data["model_options"] = options
+        sync_connection(data)
+        write_settings(data)
 
 
 def context_window(model: str) -> int | None:

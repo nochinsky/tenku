@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -35,7 +36,7 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     assert body["system"] == expected_prompt(h, "an image block")
     assert "To view an image, add it as an image block to " in body["system"]
     assert body["thinking"] == {"type": "adaptive"} and "fallbacks" not in body and "tool_choice" not in body
-    assert body["output_config"] == {"effort": "high"} and body["cache_control"] == {"type": "ephemeral"}
+    assert "output_config" not in body and body["cache_control"] == {"type": "ephemeral"}
     assert [t["name"] for t in body["tools"]] == ["bash"]
     bash = body["tools"][0]
     assert bash["name"] == "bash" and bash["eager_input_streaming"] is True and "command" in bash["input_schema"]["properties"]
@@ -530,9 +531,15 @@ def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, mon
         drv = Driver(d, tmp_path)
         drv.turn("run something")
         drv.send("/model claude-opus-5-5\r")
-        wait_until(lambda: "Model: claude-opus-5-5" in drv.out, what="the switch")
+        wait_until(lambda: drv.app.asking == "Reasoning effort for claude-opus-5-5", what="its effort")
+        time.sleep(0.3)
+        drv.send("\r")                                              # server: none sent
+        wait_until(lambda: "Model: claude-opus-5-5 · server effort" in drv.out, what="the switch")
         drv.turn("your turn, Claude")
         drv.send("/model gpt-6-astra\r")
+        wait_until(lambda: drv.app.asking == "Reasoning effort for gpt-6-astra", what="its effort")
+        time.sleep(0.3)
+        drv.send("\r")
         wait_until(lambda: "Model: gpt-6-astra" in drv.out, what="the switch back")
         drv.turn("and GPT again")
         drv.quit()

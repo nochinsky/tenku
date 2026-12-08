@@ -44,6 +44,7 @@ from tenku.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image
 from tenku.snapshots import SnapshotError, Snapshots
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+SERVER_EFFORT = "server effort"
 # the commands as /help groups them; the `/` menu lists them in this order
 COMMAND_GROUPS = [
     ("Conversation", {
@@ -64,7 +65,7 @@ COMMAND_GROUPS = [
     }),
     ("Model", {
         "/model": "switch the model",
-        "/effort": "reasoning effort: low, medium, high, xhigh or max",
+        "/effort": "reasoning effort of this model: low … max, or server (none sent)",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
     ("Setup", {
@@ -187,7 +188,7 @@ def status_text(agent: Agent) -> str:
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
-    return (f"{cfg['model']} · {cfg.get('reasoning_effort')} · context {used} · "
+    return (f"{model_effort(cfg)} · context {used} · "
             f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
 
 
@@ -197,13 +198,37 @@ def context_share(agent: Agent) -> float | None:
     return min(1.0, used / window) if window and used else None
 
 
+def model_effort(cfg: dict[str, Any]) -> str:
+    """"model · effort", or "model · server effort" when none is sent and the provider's server decides."""
+    return f"{cfg.get('model')} · {cfg.get('reasoning_effort') or SERVER_EFFORT}"
+
+
+def effort_levels(cfg: dict[str, Any]) -> tuple[str, ...]:
+    """The efforts worth asking about for the session's model: the ones that change what is sent. () when none do:
+    a llama.cpp server (its own settings apply) or a model without an effort control."""
+    model = str(cfg.get("model") or "")
+    known = session.model_info(model)
+    if known.get("llamacpp"):
+        return ()
+    if known.get("reasoning_levels"):                   # the service said which ones this model takes
+        return tuple(str(lv) for lv in known["reasoning_levels"])
+    provider = str(cfg.get("provider") or providers.RESPONSES)
+    if provider == providers.ANTHROPIC:
+        return () if providers.claude_name(model).startswith(providers.NO_ADAPTIVE_THINKING) else EFFORTS
+    if provider == providers.CHAT:
+        host, _, slug = providers._chat_target(cfg.get("api_base"), model)
+        sent = [providers._chat_effort(e, host, slug) for e in EFFORTS]
+        return () if all(s == sent[0] for s in sent) else EFFORTS
+    return EFFORTS
+
+
 def footer_parts(agent: Agent) -> tuple[str, str]:
     """The footer around its context bar: model and effort before it, cost after."""
     m, cfg = agent.meta, agent.cfg
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
-    return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
+    return model_effort(cfg), " · ".join(after)
 
 
 def key_text(env: str) -> str:
@@ -1467,7 +1492,7 @@ class Interactive:
         provider = str(cfg.get("provider") or "openai-responses")
         drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the mark needs braille, and some room
         room = c.width - (brand.WIDTH + 5 if drawn else 2) - 1
-        parts = [str(cfg.get("model")), str(cfg.get("reasoning_effort"))]
+        parts = [model_effort(cfg)]
         extra = ([provider] if provider != "openai-responses" else []) + [plan]
         while extra and tui.get_cwidth(" · ".join(parts + extra)) > room:
             extra.pop()
@@ -1928,6 +1953,46 @@ class Interactive:
         cfg[key] = value
         path.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
 
+    def choose_model(self, slugs: list[str]) -> str | None:
+        pick = self.select("Which model?", [(s, "") for s in slugs], subtitle="The server has these models; "
+                           "/model switches between them later.")
+        return slugs[pick] if pick is not None else None
+
+    def ask_llamacpp_window(self, model: str) -> None:
+        """A llama.cpp server with several models reports the context of the ones it has loaded: ask it about this
+        one, so the model is told its window."""
+        cfg = self.agent.cfg
+        key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
+        done, window = self.wait("Asking the server for the model's context",     # (it never raises)
+                                 lambda: session.llamacpp_context(key, str(cfg.get("api_base") or ""), model))
+        if done and window:
+            self.set_session_config("context_window", window)
+            session.remember_model(model, {"context_window": window})
+
+    def ask_effort(self, choices: tuple[str, ...]) -> None:
+        """Pick the effort for the session's model. Nothing is preselected but what was picked for it before; with
+        nothing picked, "server" (none sent) is, which is also what Esc leaves."""
+        current = str(self.agent.cfg.get("reasoning_effort") or "server")
+        about = {"server": "none sent: the provider's server decides"}
+        pick = self.select(f"Reasoning effort for {self.agent.cfg.get('model')}",
+                           [(e, "current" if e == current else about.get(e, "")) for e in choices],
+                           initial=choices.index(current) if current in choices else len(choices) - 1,
+                           filterable=False)
+        if pick is not None:
+            self.set_effort(choices[pick])
+
+    def set_effort(self, choice: str) -> None:
+        """The effort for this session, remembered for its model: per model, not one default for every model."""
+        effort = None if choice == "server" else choice
+        model = str(self.agent.cfg.get("model") or "")
+        self.set_session_config("reasoning_effort", effort)
+        options = dict(self.agent.cfg.get("model_options") or {})
+        options[model] = {**(options.get(model) or {}), "reasoning_effort": effort}
+        self.set_session_config("model_options", options)
+        session.save_model_effort(self.agent.cfg, model, effort)
+        if "reasoning_effort" in self.overrides:       # picked since --effort: /new keeps the pick
+            self.overrides["reasoning_effort"] = effort
+
     def set_config(self, key: str, value: Any) -> None:
         self.set_session_config(key, value)
         session.save_session_setting(self.agent.cfg, key, value)
@@ -2166,7 +2231,7 @@ class Interactive:
         window = cfg.get("context_window")
         used = m["last_context_tokens"]
         cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
-        grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
+        grid.add_row("Model", f"{model_effort(cfg)} · {cfg.get('provider') or 'openai-responses'}")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
         grid.add_row("Context", f"{used:,} tokens" + (f" of {window:,} ({100 * used / window:.0f}%)" if window else ""))
@@ -2239,18 +2304,21 @@ class Interactive:
                     self.set_session_config(key, value)
                 self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
                 self.set_session_config("context_window", self.agent.cfg["context_window"])
-            self.say(f"Model: {self.agent.cfg['model']}")
+                if not self.agent.cfg.get("context_window") and session.model_info(arg).get("llamacpp"):
+                    self.ask_llamacpp_window(arg)
+                levels = effort_levels(self.agent.cfg)      # a new model: its effort is asked, never assumed
+                if levels:
+                    self.ask_effort(levels + ("server",))
+            self.say(f"Model: {model_effort(self.agent.cfg)}")
         elif cmd == "/effort":
+            choices = (effort_levels(self.agent.cfg) or EFFORTS) + ("server",)
             if not arg:
-                current = str(self.agent.cfg.get("reasoning_effort"))
-                pick = self.select("Reasoning effort", [(e, "current" if e == current else "") for e in EFFORTS],
-                                   initial=EFFORTS.index(current) if current in EFFORTS else 2, filterable=False)
-                arg = EFFORTS[pick] if pick is not None else ""
-            if arg in EFFORTS:
-                self.set_config("reasoning_effort", arg)
-            elif arg:
-                self.say(f"effort must be one of {', '.join(EFFORTS)}", "err")
-            self.say(f"Reasoning effort: {self.agent.cfg.get('reasoning_effort')}")
+                self.ask_effort(choices)
+            elif arg in choices:
+                self.set_effort(arg)
+            else:
+                self.say(f"effort must be one of {', '.join(choices)}", "err")
+            self.say(f"Reasoning effort: {self.agent.cfg.get('reasoning_effort') or SERVER_EFFORT}")
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:
@@ -2383,7 +2451,9 @@ class Interactive:
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
             other = [k for k in cli.KEY_SERVICES if k not in ("openai", "anthropic")]
-            rows = [(cli.KEY_SERVICES[k][0], str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
+            presets = {k: session.SERVICES.get(k, {}) for k in other}     # a local server shows its address
+            rows = [(cli.KEY_SERVICES[k][0], str(presets[k].get("model") or presets[k].get("api_base") or ""))
+                    for k in other]
             rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
             got = self.select("Which service?", rows, subtitle="Its API key is asked for next and kept in auth.json.")
             if got is None:
@@ -2451,7 +2521,8 @@ class Interactive:
         if not key:
             self.say("No key given; nothing was saved.", "dim")
             return
-        said, other_default = cli.save_key(label, provider, name, key, default=default, service=service)
+        said, other_default = cli.save_key(label, provider, name, key, default=default, service=service,
+                                           choose=self.choose_model)
         del key
         self.say(f"{label} API key saved in {where}.", "ok")
         for line in said[1:]:
@@ -2462,9 +2533,7 @@ class Interactive:
                 ("Yes", f"new sessions use {label} and its models"),
                 ("No", f"keep the provider you have; `tenku --provider {provider}` uses this key")],
                 filterable=False) == 0:
-            preset = session.SERVICES.get(service) or {}
-            extra = {k: preset[k] for k in ("api_base", "api_key_env", "model")
-                     if k in preset and provider == providers.CHAT}
+            extra = cli.preset_extra(service, provider, self.choose_model)
             dropped = session.set_default_provider(str(provider), extra)
             where = short_path(session.settings_path())
             gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""

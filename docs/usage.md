@@ -42,6 +42,18 @@ list back at any time.
 
 Claude subscriptions cannot be used; Claude models need an API key.
 
+A local [llama.cpp](https://github.com/ggml-org/llama.cpp) server: `tenku login llamacpp` asks for the key it was
+started with (`--api-key`; any text if it has none), saves it as `LLAMACPP_API_KEY`, and asks the server at
+`http://127.0.0.1:8080/v1` which models it serves (you pick one when there are several; `/model` switches later)
+and how much context each holds, which the model is told. Another address goes in `"api_base"` in
+`~/.tenku/config.json`. Start the server with `--jinja`, which tool calls need. Tenku sends no reasoning effort,
+temperature or sampling settings to it: the ones the server was started with apply, and no effort is asked for.
+
+There is no built-in reasoning effort. Until you pick one, none is sent and the provider's server uses its own
+default; the footer says `server effort`. Switching to a model with `/model` asks for its effort, offering only the
+levels that change what is sent for that model, with the one you last picked for it first. `/effort` changes it
+for the current model. Each pick is remembered per model, so new sessions on that model start with it.
+
 Choose a frontier model, such as GPT-6-astra, Claude Opus 5.5 or Gemini 4 Carbon. Tenku leaves the decisions to the
 model; with lower-tier models (GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the paper found each model's
 first-party harness scoring higher.

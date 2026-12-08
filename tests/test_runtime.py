@@ -71,7 +71,7 @@ def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
     assert not [i for i in req2["input"] if "id" in i]                       # output items go back without their IDs
     assert [i for i in transcript(h) if i.get("type") == "reasoning" and i.get("id")]   # the transcript keeps them
     assert req2["instructions"] == expected_prompt(h)
-    assert req2["reasoning"] == {"effort": "high"} and req2["store"] is False
+    assert req2["reasoning"] == {} and req2["store"] is False          # no effort picked: the API decides
     m = meta(h)
     assert m["status"] == "done" and m["turn"] == 2 and m["model_calls"] == 2 and m["bash_calls"] == 1
     assert m["finish_summary"] == "hello.txt written" and (h / "log" / "result.md").exists()
@@ -219,7 +219,7 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
     for request in srv.requests:
         assert request["instructions"] == approved_prompt
         assert request["model"] == "fake"
-        assert request["reasoning"] == {"effort": "high"}
+        assert request["reasoning"] == {}
     m = meta(h)
     assert m["status"] == "done"
     assert m["transcript_edits"] == 1 and m["model_calls"] == 4
