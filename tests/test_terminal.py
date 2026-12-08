@@ -382,23 +382,24 @@ def test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_
     assert "sk-ant-never-shown" not in drv.out
 
 
-def test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it(tmp_path, isolated_home, monkeypatch):
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+def test_a_first_start_can_pick_a_service_like_openrouter_and_the_session_uses_it(tmp_path, isolated_home,
+                                                                                  monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     work = tmp_path / "work"
     work.mkdir()
     drv = Session(session.create(work, interactive=True), work)
     drv.asked("Set up Tenku")
     drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
     drv.asked("Which service?")
-    drv.send("deepseek\r")
-    drv.asked("DeepSeek API key")
-    drv.send("sk-deepseek-never-shown\r")
+    drv.send("openrouter\r")
+    drv.asked("OpenRouter API key")
+    drv.send("sk-or-never-shown\r")
     drv.back()
-    assert providers.api_key("DEEPSEEK_API_KEY") == "sk-deepseek-never-shown"
+    assert providers.api_key("OPENROUTER_API_KEY") == "sk-or-never-shown"
     cfg = drv.app.agent.cfg                                       # no second question: it was picked by name
-    assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://api.deepseek.com/v1"
-    assert cfg["model"] == session.SERVICES["deepseek"]["model"] and session.credentials_problem(cfg) is None
-    assert "This session now uses" in drv.out and "sk-deepseek-never-shown" not in drv.out
+    assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://openrouter.ai/api/v1"
+    assert cfg["model"] == session.SERVICES["openrouter"]["model"] and session.credentials_problem(cfg) is None
+    assert "This session now uses" in drv.out and "sk-or-never-shown" not in drv.out
     drv.quit()
 
 
@@ -436,11 +437,11 @@ def test_login_lists_the_ways_and_esc_leaves_everything_as_it_was(tmp_path, isol
     said(drv, "Nothing to sign requests with yet: /login brings the choices back.")
     drv.send("/login\r")
     drv.asked("Set up Tenku")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service: a gateway or a local server
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service, then another local server
     drv.asked("Which service?")
-    drv.send("gateway\r")
+    drv.send("another local\r")
     drv.back()
-    said(drv, "docs/gateway.md")
+    said(drv, "docs/usage.md")
     drv.send("/login\r")
     drv.asked("Set up Tenku")
     drv.send("\x1b[B\r")                                          # an OpenAI key, then no key after all

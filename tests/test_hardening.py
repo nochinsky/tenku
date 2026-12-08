@@ -95,22 +95,6 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
     assert any(r["event"] == "post_bash" and r["command"] == "echo allowed" for r in records)
 
 
-# ---- 3. WebSocket fallback to HTTP ------------------------------------------------------------------------------ #
-def test_responses_fall_back_to_http_when_the_websocket_cannot_connect(tmp_path, monkeypatch):
-    srv = FakeResponses([[say("via-http")]])
-    try:
-        h = make_session(tmp_path, srv.url, mid_turn_steering=True)
-        agent = runtime.Agent(h)
-        agent.steerable = True
-
-        def blocked(*args, **kwargs):
-            raise OSError("proxy blocked")
-        monkeypatch.setattr(runtime._providers.Responses, "send_ws", blocked)
-        assert agent.run() == 0
-        assert agent._ws_off is True
-    finally:
-        srv.close()
-    assert len(srv.requests) == 1
 
 
 # ---- 4. Concurrency lock, Content-Length validation, timeout bounds ------------------------------------------------ #

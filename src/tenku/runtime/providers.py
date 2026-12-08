@@ -17,7 +17,7 @@ A normalized response is a dict with "output" (provider-native output), "usage" 
 (input_tokens incl. cached, input_tokens_details.cached_tokens / cache_write_tokens, output_tokens), "status"
 ("completed" or "incomplete"), "incomplete_details" and "model".
 
-Every provider is Tenku's own code: HTTP and WebSockets go through httpx2 (net.py), and no vendor SDK is used.
+Every provider is Tenku's own code: HTTP goes through httpx2 (net.py), and no vendor SDK is used.
 """
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ import json
 import math
 import os
 import re
-import threading
 import time
 import urllib.parse
 import uuid
@@ -34,14 +33,12 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Iterator
 
 import httpx2
-from httpx2.websockets import WebSocketDisconnect, WebSocketNetworkError, WebSocketUpgradeError
 
 from . import auth as _auth
 from . import net
 from .calltrace import mark_cache_points
 
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
-MAX_WS_MESSAGE = 64 * 1024 * 1024        # one WebSocket event; a finished output item can carry a large payload
 
 
 class StreamFailure(Exception):
@@ -227,8 +224,6 @@ class Responses:
             if t == "reasoning":
                 if keep_reasoning and it.get("encrypted_content"):
                     kept.append({k: it[k] for k in ("type", "id", "summary", "encrypted_content", "content") if k in it})
-            elif t == "message" and it.get("role") == "user":     # steered in mid-turn: the person's words
-                kept.append(it)
             elif t == "message":
                 kept.append({"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
                              "content": it.get("content", [])})
@@ -285,7 +280,7 @@ class Responses:
                  for it in self.sendable(agent.items)]
         reasoning = {"effort": cfg["reasoning_effort"]} if cfg.get("reasoning_effort") else {}
         body: dict[str, Any] = {
-            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
+            "model": cfg["model"], "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
             "reasoning": reasoning,
             "store": False, "include": ["reasoning.encrypted_content"],
@@ -311,158 +306,12 @@ class Responses:
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
-        if self.steerable(agent):
-            try:
-                return self.send_ws(agent, url, headers, body)
-            except WebSocketUpgradeError as exc:
-                status, answer = exc.response.status_code, exc.response.content.decode("utf-8", "replace")
-                if status in (401, 429) or status >= 500:
-                    raise HTTPStatusError(status, answer, _retry_after(exc.response.headers)) from None
-                agent.fallback_http(f"WebSocket mode refused (HTTP {status}).")
-            except (httpx2.TransportError, WebSocketNetworkError, OSError, TimeoutError) as exc:
-                agent._check_cancel()
-                # Corporate proxies or firewalls often block WebSocket upgrades or direct TCP; fall back to HTTP SSE.
-                agent.fallback_http(f"WebSocket connection failed ({exc}).")
-        agent._last_transport = "http"
         agent._response_started = False
         out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
         return check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
                                 and isinstance(d.get("output", []), list))
-
-
-    def steerable(self, agent: Any) -> bool:
-        """Whether this call goes over the WebSocket mode, where a message typed while the model works steers the
-        running response (`response.steer`) instead of waiting for the next call. Only for an interface someone types
-        into, and by default only where it exists: the GPT-6 family at OpenAI itself. `mid_turn_steering`: "auto",
-        true or false."""
-        cfg = agent.cfg
-        setting = cfg.get("mid_turn_steering", "auto")
-        if setting in (False, "off") or not getattr(agent, "steerable", False) or getattr(agent, "_ws_off", False):
-            return False
-        if setting in (True, "on"):
-            return True
-        host = urllib.parse.urlparse(str(cfg.get("api_base") or "")).hostname
-        slug = str(cfg.get("model") or "").split("/")[-1].lower()
-        return host == "api.openai.com" and bool(re.match(r"gpt-(?:[6-9]|\d{2,})(?:[.\-]|$)", slug))
-
-    def send_ws(self, agent: Any, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
-        """One model call over a WebSocket, steerable while it runs. A message the person sends meanwhile goes out as
-        `response.steer`; once accepted, the service ends the response at its current item and continues in a new
-        one that has the message. The responses of such a chain come back as one: their output items in order, with
-        each steered message as a user message where it went in (`_steered` lists them, so the agent takes them out
-        of its inbox), and the last one's status and usage (the earlier ones are counted here). A response that ends
-        in a tool call is not continued by the service: what was steered at it stays in the inbox for the next call."""
-        idle = response_timeout(agent)
-        ws_url = "ws" + url[len("http"):] if url.startswith("http") else url
-        with net.SocketTracker(agent) as tracker, net.client(url, idle, tracker, websocket=True) as http, \
-                http.websocket(ws_url, headers=headers, max_message_size_bytes=MAX_WS_MESSAGE,
-                               keepalive_ping_interval_seconds=None) as ws:
-            agent._last_transport = "websocket"
-            agent._response_started = True
-            request = {k: v for k, v in body.items() if k not in ("stream", "background")}
-            request["type"] = "response.create"
-            lock = threading.Lock()
-            state: dict[str, Any] = {"current": None, "pending": [], "accepted": [], "early": [], "open": True}
-
-            def send_steer(text: str) -> bool:        # with the lock held
-                try:
-                    ws.send_json({"type": "response.steer", "previous_response_id": state["current"], "input": text})
-                except Exception:  # noqa: BLE001  -- not steered: it waits in the inbox for the next call
-                    return False
-                state["pending"].append(text)
-                return True
-
-            def steer(text: str) -> bool:
-                with lock:
-                    if not state["open"]:
-                        return False
-                    if state["current"] is None:      # before the response has an id: sent as soon as it has one
-                        state["early"].append(text)
-                        return True
-                    return send_steer(text)
-
-            output: list[dict[str, Any]] = []
-            consumed: list[str] = []
-            items: list[tuple[int, dict[str, Any]]] = []
-            last: dict[str, Any] | None = None
-            streaming = True                                  # a response of the chain is under way
-            agent._resp = ws
-            try:
-                agent._steer = steer                          # before the request: a message typed at once is not lost
-                ws.send_json(request)
-                while True:
-                    try:
-                        d = ws.receive_json(timeout=idle)
-                    except TimeoutError:
-                        raise TimeoutError("no event from the WebSocket in time") from None
-                    except (WebSocketDisconnect, WebSocketNetworkError, OSError) as exc:
-                        agent._check_cancel()
-                        raise StreamInterrupted(f"the WebSocket closed before the response finished "
-                                                f"({type(exc).__name__} {exc})") from None
-                    if not isinstance(d, dict):
-                        continue
-                    kind = str(d.get("type") or "")
-                    ended = False
-                    if kind == "response.steer.accepted":
-                        with lock:
-                            if state["pending"]:
-                                state["accepted"].append(state["pending"].pop(0))
-                    elif kind == "response.steer.failed":
-                        with lock:
-                            if state["pending"]:
-                                state["pending"].pop(0)
-                    else:
-                        if kind == "response.created":
-                            with lock:
-                                if state["current"] is not None:      # a continuation: it carries what was steered in
-                                    output.extend(self.user([{"type": "input_text", "text": t}])
-                                                  for t in state["accepted"])
-                                    consumed.extend(state["accepted"])
-                                    state["accepted"] = []
-                                state["current"] = (d.get("response") or {}).get("id")
-                                early, state["early"] = state["early"], []
-                                for text in early:
-                                    send_steer(text)
-                            items, streaming = [], True
-                        agent._on_stream(kind, d)
-                        if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
-                            items.append((int(d.get("output_index", len(items))), d["item"]))
-                        elif kind in ("response.completed", "response.incomplete"):
-                            final = dict(d.get("response") or {})
-                            if items:
-                                final["output"] = [it for _, it in sorted(items, key=lambda p: p[0])]
-                            output.extend(final.get("output") or [])
-                            if last is not None:
-                                agent.account(last)               # an earlier response of the chain
-                            last, streaming = final, False
-                            ended = True
-                        elif kind == "response.failed":
-                            err = (d.get("response") or {}).get("error") or {}
-                            raise StreamFailure(err.get("code"), json.dumps({"error": err}))
-                        elif kind == "error":
-                            raise StreamFailure(d.get("code") or (d.get("error") or {}).get("code"), json.dumps(d))
-                    if not streaming and (ended or kind.startswith("response.steer.")):
-                        with lock:
-                            calls = any(it.get("type") == "function_call" for it in last.get("output") or [])
-                            if calls or not (state["pending"] or state["accepted"]):
-                                state["current"], state["open"] = None, False   # what is left waits in the inbox
-                                break
-                            # else a steer is still to be answered, or its continuation is still to come
-            finally:
-                with lock:
-                    state["open"] = False
-                agent._steer = None
-                agent._resp = None
-                # httpx2 reads the socket in a worker thread with no timeout, and closing a socket does not wake a
-                # read on Linux: without this, a peer that never answers the close frame keeps that thread (and so
-                # the process) alive. Shutting the socket down does wake it.
-                tracker.abort()
-        result = dict(last or {})
-        result["output"] = output
-        result["_steered"] = consumed
-        return result
 
 
 def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any) -> dict[str, Any]:
@@ -493,8 +342,6 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
-_INTERLEAVED_HOSTS = ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai",
-                      "minimax.io", "minimax.cn", "minimaxi.com", "aliyuncs.com", "qwencloud.com")
 _INTERLEAVED_RE = re.compile(
     r"^(?:deepseek-(?:reasoner|r\d|v3\.2|v[4-9]|flash)|kimi-k[2-9]|glm-(?:4\.[5-9]|[5-9])|"
     r"minimax-m[2-9]|qwen[3-9]|qwq)", re.I)
@@ -509,15 +356,13 @@ def _chat_target(api_base: Any, model: Any) -> tuple[str, str, str]:
 
 
 def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[str, Any]]) -> tuple[bool, bool]:
-    """(send_reasoning, fill_empty_on_tool_calls). DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax and Qwen expect earlier
-    `reasoning_content` back during tool-call turns (DeepSeek and Kimi reject a missing field with HTTP 400); OpenRouter
-    verifies `reasoning_details`. Generic compatible servers often reject unknown fields on assistant messages."""
-    interleaved = (any(host.endswith(h) for h in _INTERLEAVED_HOSTS)
-                   or bool(_INTERLEAVED_RE.match(slug))
+    """(send_reasoning, fill_empty_on_tool_calls). DeepSeek, Kimi, GLM, MiniMax and Qwen models expect earlier
+    `reasoning_content` back during tool-call turns (DeepSeek and Kimi reject a missing field with HTTP 400), wherever
+    they are served (OpenRouter, a local server); OpenRouter verifies `reasoning_details`. Other compatible servers
+    often reject unknown fields on assistant messages."""
+    interleaved = (bool(_INTERLEAVED_RE.match(slug))
                    or any(isinstance(i, dict) and i.get("reasoning_details") for i in items))
-    fill_empty = (any(host.endswith(h) for h in ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com",
-                                                 "bigmodel.cn", "z.ai"))
-                  or bool(re.match(r"^(?:deepseek-(?:reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)", slug)))
+    fill_empty = bool(re.match(r"^(?:deepseek-(?:reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)", slug))
     if setting in (True, "on", "true", "always"):
         return True, fill_empty
     if setting in (False, "off", "false", "never"):
@@ -526,59 +371,17 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
 
 
 def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
-    """Use the provider's field names without changing effort levels. `request_extra` overrides these fields."""
+    """The effort in the service's field names, levels unchanged: OpenRouter's `reasoning`, else `reasoning_effort`
+    for the models that take it. `request_extra` overrides these fields."""
     if not effort:
         return {}
     eff = str(effort)
     off = eff in ("none", "off")
     if "openrouter.ai" in host:
         return {"reasoning": {"effort": "none" if off else eff}}
-    if host.endswith("deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4")):
-        if off:
-            return {"thinking": {"type": "disabled"}}
-        out: dict[str, Any] = {"thinking": {"type": "enabled"}}
-        if slug.startswith(("deepseek-v4", "deepseek-flash")):
-            out["reasoning_effort"] = eff
-        return out
-    if host.endswith(("moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com")) or slug.startswith(("kimi-k2", "kimi-k3")):
-        if slug.startswith("kimi-k3"):
-            return {} if off else {"reasoning_effort": eff}
-        if slug.startswith("kimi-k2.7"):
-            return {"thinking": {"type": "enabled"}}
-        if slug.startswith(("kimi-k2.5", "kimi-k2.6")):
-            return {"thinking": {"type": "disabled" if off else "enabled"}}
-        return {}
-    if host.endswith(("bigmodel.cn", "z.ai")) or slug.startswith(("glm-4.5", "glm-4.6", "glm-4.7", "glm-5")):
-        if slug.startswith("glm-5.3"):
-            return {"thinking": {"type": "enabled"}} if off else {"thinking": {"type": "enabled"},
-                                                                  "reasoning_effort": eff}
-        return {"thinking": {"type": "disabled" if off else "enabled"}}
-    if host.endswith(("minimax.io", "minimax.cn", "minimaxi.com")) or slug.startswith(("minimax-m2", "minimax-m3")):
-        if slug.startswith("minimax-m3.1"):
-            return {}                                          # MiniMax-M3.1-Flash always thinks; disabled/none -> 400
-        if slug.startswith("minimax-m3"):
-            return {"thinking": {"type": "disabled" if off else "adaptive"}}
-        return {}                                              # MiniMax-M2.x always thinks
-    if host.endswith(("aliyuncs.com", "qwencloud.com")):
-        if off:
-            return {"enable_thinking": False}
-        qwen_out: dict[str, Any] = {"enable_thinking": True}
-        if slug.startswith(("qwen3.8", "qwen4")):
-            qwen_out["reasoning_effort"] = eff
-        return qwen_out
-    if host.endswith("mistral.ai") or slug.startswith(("mistral-large-4", "mistral-medium-26", "mistral-medium-3")):
-        if slug.startswith("mistral-large-4"):
-            return {} if off else {"reasoning_effort": eff}
-        if slug.startswith(("mistral-medium-26", "mistral-medium-3")):
-            return {"reasoning_effort": "none" if off else eff}
-        return {}
-    if host.endswith("groq.com") and slug.startswith(("gpt-oss", "qwen3")):
-        if off:
-            return {"reasoning_effort": "none"} if slug.startswith("qwen3") else {}
-        return {"reasoning_effort": eff}
     if ("generativelanguage.googleapis.com" in host or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4",
                                                                          "o1", "o3", "o4", "gpt-5", "gpt-6",
-                                                                         "grok-3-mini", "grok-4", "qwen3", "qwen4"))):
+                                                                         "qwen3", "qwen4"))):
         if off and "generativelanguage.googleapis.com" in host:
             return {}
         return {"reasoning_effort": eff}
@@ -634,7 +437,7 @@ def _chat_mark_anthropic_cache(messages: list[dict[str, Any]]) -> list[dict[str,
 
 
 class Chat:
-    """OpenAI-compatible Chat Completions (OpenRouter, Gemini, DeepSeek, Kimi, Qwen, vLLM, Ollama, ...). The transcript
+    """OpenAI-compatible Chat Completions (OpenRouter, Gemini, llama.cpp, vLLM, Ollama, ...). The transcript
     is the `messages` list without the system message, which comes from prompt.md."""
 
     name = CHAT
@@ -720,7 +523,7 @@ class Chat:
         cfg = agent.cfg
         host, raw, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
         send_reasoning, fill_empty = _chat_sends_reasoning(cfg.get("send_reasoning", "auto"), host, slug, agent.items)
-        mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
+        mistral = slug.startswith(_MISTRAL_MODELS)     # Mistral's templates take 9-character tool call IDs
         id_map: dict[str, str] = {}
         messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
         for it in agent.items:
@@ -747,7 +550,7 @@ class Chat:
         if "openrouter.ai" in host and ("anthropic/" in raw or slug.startswith("claude-")):
             messages = _chat_mark_anthropic_cache(messages)
         stream = bool(cfg.get("stream", True))
-        body: dict[str, Any] = {"model": deployment(cfg["model"], cfg.get("accounts")), "messages": messages,
+        body: dict[str, Any] = {"model": cfg["model"], "messages": messages,
                                 "tools": self.tools(agent.tools), "stream": stream}
         if stream and not getattr(agent, "_no_stream_options", False):
             body["stream_options"] = {"include_usage": True}
@@ -904,22 +707,10 @@ SYSTEM_MESSAGES = ("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claud
 
 
 def claude_name(model: Any) -> str:
-    """The Claude model name inside a gateway's (my-gateway-claude-opus-5-5 -> claude-opus-5-5)."""
+    """The Claude model name inside a prefixed one (anthropic/claude-opus-5-5 -> claude-opus-5-5)."""
     name = str(model or "")
     i = name.find("claude-")
     return name[i:] if i >= 0 else name
-
-
-def deployment(model: Any, accounts: Any) -> str:
-    """The name a request carries for *model*. *accounts* (config "accounts") maps a gateway prefix to one account
-    behind it; LiteLLM names that deployment <prefix without its dash>/<model>@<account>:
-    {"gw-": "team-a"} sends gw-gpt-6-astra as gw/gpt-6-astra@team-a. Everything else (display, price,
-    context window) keeps the configured name; a model under no listed prefix goes as it is."""
-    name = str(model or "")
-    for prefix, account in (accounts or {}).items() if isinstance(accounts, dict) else ():
-        if prefix and account and name.startswith(prefix) and len(name) > len(prefix):
-            return f"{prefix.rstrip('-')}/{name[len(prefix):]}@{account}"
-    return name
 
 
 def takes_system(model: str) -> bool:
@@ -1149,7 +940,7 @@ class Anthropic:
             system and (i + 1 == len(messages) or messages[i + 1].get("role") == "assistant")) else m
             for i, m in enumerate(messages)]
         params: dict[str, Any] = {
-            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
+            "model": model, "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
             "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
         }
         if not old:
@@ -1289,216 +1080,6 @@ class Anthropic:
 
 PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic}
 
-
-# ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
-_OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
-_ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-
-
-def _anthropic_id(raw: Any, mapping: dict[str, str]) -> str:
-    """Anthropic rejects tool_use IDs outside `^[a-zA-Z0-9_-]{1,64}$` (Responses IDs may have `|` or >64 chars)."""
-    s = str(raw or "")
-    if s in mapping:
-        return mapping[s]
-    if _ANTHROPIC_TOOL_ID.match(s) and s not in mapping.values():
-        mapping[s] = s
-        return s
-    stem = re.sub(r"[^a-zA-Z0-9_-]", "_", s)[:48].strip("_") or "call"
-    cand = f"{stem}_{hashlib.sha256(s.encode('utf-8')).hexdigest()[:12]}"[:64]
-    mapping[s] = cand
-    return cand
-
-
-def _plain(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    return "".join(str(p.get("text") or "") for p in content or []
-                   if isinstance(p, dict) and p.get("type") in ("text", "input_text", "output_text"))
-
-
-def _anthropic_parts(content: Any) -> list[dict[str, Any]]:
-    if isinstance(content, str):
-        return [{"type": "text", "text": content}] if content else []
-    out: list[dict[str, Any]] = []
-    for p in content or []:
-        t = p.get("type") if isinstance(p, dict) else None
-        if t in ("input_text", "output_text", "text") and p.get("text"):
-            out.append({"type": "text", "text": p["text"]})
-        elif t == "refusal" and p.get("refusal"):
-            out.append({"type": "text", "text": p["refusal"]})
-        elif t in ("input_image", "image_url"):
-            raw_url = p.get("image_url")
-            url = raw_url.get("url") if isinstance(raw_url, dict) else raw_url
-            data = _data_url(str(url or ""))
-            out.append({"type": "image", "source": {"type": "base64", "media_type": data[0], "data": data[1]}}
-                       if data else {"type": "text", "text": _OTHER_URL_IMAGE})
-    return out
-
-
-def to_anthropic(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A Responses transcript as Messages API messages. Encrypted reasoning only works for the model that wrote it,
-    so it is left out; calls and their outputs become tool_use / tool_result blocks with valid IDs."""
-    out: list[dict[str, Any]] = []
-    id_map: dict[str, str] = {}
-
-    def push(role: str, blocks: list[dict[str, Any]]) -> None:
-        if not blocks:
-            return
-        if role == "assistant" and out and out[-1]["role"] == "assistant":
-            out[-1]["content"].extend(blocks)
-        else:
-            out.append({"role": role, "content": list(blocks)})
-
-    for it in items:
-        t, role = it.get("type"), it.get("role")
-        if t == "function_call":
-            try:
-                inp = json.loads(it.get("arguments") or "{}")
-            except ValueError:
-                inp = {}
-            push("assistant", [{"type": "tool_use", "id": _anthropic_id(it.get("call_id"), id_map),
-                                "name": it.get("name"), "input": inp if isinstance(inp, dict) else {}}])
-        elif t == "function_call_output":
-            o = it.get("output")
-            push("user", [{"type": "tool_result", "tool_use_id": _anthropic_id(it.get("call_id"), id_map),
-                           "content": o if isinstance(o, str) else (_anthropic_parts(o) or "")}])
-        elif t == "reasoning":
-            continue
-        elif role in ("developer", "system"):
-            out.append({"role": "system", "content": _plain(it.get("content"))})
-        elif role in ("user", "assistant"):
-            push(role, _anthropic_parts(it.get("content")))
-    return out
-
-
-def _responses_parts(blocks: list[Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for b in blocks:
-        t = b.get("type") if isinstance(b, dict) else None
-        if t in ("text", "input_text", "output_text") and b.get("text"):
-            out.append({"type": "input_text", "text": b["text"]})
-        elif t == "image":
-            src = b.get("source") or {}
-            out.append({"type": "input_image", "image_url": f"data:{src.get('media_type')};base64,{src.get('data')}"}
-                       if src.get("type") == "base64" else {"type": "input_text", "text": _OTHER_URL_IMAGE})
-        elif t == "image_url":
-            raw_url = b.get("image_url")
-            url = raw_url.get("url") if isinstance(raw_url, dict) else raw_url
-            if url:
-                out.append({"type": "input_image", "image_url": str(url)})
-        elif t == "input_image" and b.get("image_url"):
-            out.append({"type": "input_image", "image_url": str(b["image_url"])})
-    return out
-
-
-def to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A Messages API transcript as Responses items. Thinking blocks only verify for the model that wrote them, so
-    they are left out; an image inside a tool result follows the output as a user message."""
-    out: list[dict[str, Any]] = []
-    for it in items:
-        role, c = it.get("role"), it.get("content")
-        if role == "system":
-            out.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": _plain(c)}]})
-            continue
-        blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [b for b in c or [] if isinstance(b, dict)]
-        if role == "assistant":
-            texts: list[dict[str, Any]] = []
-            for b in blocks:
-                if b.get("type") == "text" and b.get("text"):
-                    texts.append({"type": "output_text", "text": b["text"]})
-                elif b.get("type") == "tool_use":
-                    if texts:
-                        out.append({"type": "message", "role": "assistant", "content": texts})
-                        texts = []
-                    out.append({"type": "function_call", "call_id": b.get("id"), "name": b.get("name"),
-                                "arguments": json.dumps(b.get("input") or {})})
-            if texts:
-                out.append({"type": "message", "role": "assistant", "content": texts})
-        elif role == "user":
-            parts: list[dict[str, Any]] = []
-            for b in blocks:
-                if b.get("type") == "tool_result":
-                    rc = b.get("content")
-                    sub = _responses_parts(rc) if isinstance(rc, list) else []
-                    text = _plain(rc) if isinstance(rc, list) else str(rc or "")
-                    out.append({"type": "function_call_output", "call_id": b.get("tool_use_id"), "output": text})
-                    images = [p for p in sub if p["type"] == "input_image"]
-                    if images:
-                        out.append({"type": "message", "role": "user", "content": images})
-                else:
-                    parts += _responses_parts([b])
-            if parts:
-                out.append({"type": "message", "role": "user", "content": parts})
-    return out
-
-
-def responses_to_chat(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A Responses transcript as Chat Completions messages. Encrypted reasoning is dropped."""
-    out: list[dict[str, Any]] = []
-    chat = Chat()
-    for it in items:
-        t, role = it.get("type"), it.get("role")
-        if t == "reasoning":
-            continue
-        if t == "function_call":
-            call = {"id": it.get("call_id"), "type": "function",
-                    "function": {"name": it.get("name") or "", "arguments": it.get("arguments") or "{}"}}
-            if out and out[-1].get("role") == "assistant":
-                out[-1].setdefault("tool_calls", []).append(call)
-            else:
-                out.append({"role": "assistant", "content": "", "tool_calls": [call]})
-        elif t == "function_call_output":
-            o = it.get("output")
-            out.append({"role": "tool", "tool_call_id": it.get("call_id"),
-                        "content": o if isinstance(o, str) else _plain(o)})
-        elif role in ("developer", "system"):
-            out.append(chat.note(_plain(it.get("content"))))
-        elif role == "user":
-            c = it.get("content")
-            out.append({"role": "user", "content": c} if isinstance(c, str) else chat.user(_responses_parts(c or [])))
-        elif role == "assistant":
-            text = _plain(it.get("content"))
-            if text:
-                if out and out[-1].get("role") == "assistant" and not out[-1].get("tool_calls"):
-                    out[-1]["content"] = (out[-1].get("content") or "") + text
-                else:
-                    out.append({"role": "assistant", "content": text})
-    return out
-
-
-def chat_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A Chat Completions transcript as Responses items. Vendor-specific reasoning fields are left out."""
-    out: list[dict[str, Any]] = []
-    for it in items:
-        role, c = it.get("role"), it.get("content")
-        if role in ("system", "developer"):
-            out.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": _plain(c)}]})
-        elif role == "user":
-            parts = [{"type": "input_text", "text": c}] if isinstance(c, str) else _responses_parts(c or [])
-            if parts:
-                out.append({"type": "message", "role": "user", "content": parts})
-        elif role == "assistant":
-            text = _plain(c)
-            if text:
-                out.append({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]})
-            for tc in it.get("tool_calls") or []:
-                fn = tc.get("function") or {}
-                out.append({"type": "function_call", "call_id": tc.get("id"), "name": fn.get("name"),
-                            "arguments": fn.get("arguments") or "{}"})
-        elif role == "tool":
-            out.append({"type": "function_call_output", "call_id": it.get("tool_call_id"),
-                        "output": c if isinstance(c, str) else _plain(c)})
-    return out
-
-
-def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, Any]] | None:
-    """*items* in the transcript format of *dst*, or None when *src* or *dst* is unknown."""
-    if src == dst and src in PROVIDERS:
-        return items
-    to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses, CHAT: chat_to_responses}.get(src)
-    from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic, CHAT: responses_to_chat}.get(dst)
-    return from_resp(to_resp(items)) if to_resp and from_resp else None
 
 def get(name: str | None) -> Any:
     try:

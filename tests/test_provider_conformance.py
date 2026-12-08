@@ -22,8 +22,6 @@ def _dummy_agent(model: str, api_base: str = "https://api.openai.com/v1", items:
                 "parameters": {"type": "object", "properties": {"command": {"type": "string"}},
                                "required": ["command"]}}],
         meta={"session_id": "00000000000040008000000000000001"},
-        steerable=True,
-        _ws_off=False,
         _on_stream=lambda k, d: events.append((k, d)),
         _events=events,
     )
@@ -121,9 +119,6 @@ def test_anthropic_stream_raises_on_an_error_event_or_an_empty_stream():
 
 
 def test_future_model_generations_preserve_capabilities_without_hardcoded_bumps():
-    # OpenAI GPT-7+ stays steerable
-    assert providers.Responses().steerable(_dummy_agent("gpt-7-astra", "https://api.openai.com/v1")) is True
-    assert providers.Responses().steerable(_dummy_agent("gpt-4o", "https://api.openai.com/v1")) is False
     # Claude 6+ takes mid-conversation system messages
     assert providers.takes_system("claude-opus-6") is True
     assert providers.takes_system("my-gw-claude-sonnet-6-5") is True
@@ -187,17 +182,12 @@ def test_anthropic_preserves_the_selected_effort(effort, model):
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
 @pytest.mark.parametrize("host, model", [
     ("https://openrouter.ai/api/v1", "anthropic/claude-opus-5-5"),
-    ("https://api.deepseek.com/v1", "deepseek-v4-pro"),
-    ("https://api.moonshot.ai/v1", "kimi-k3.1-pro"),
-    ("https://api.z.ai/api/paas/v4", "glm-5.3"),
-    ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-max"),
-    ("https://api.mistral.ai/v1", "mistral-large-4"),
-    ("https://api.mistral.ai/v1", "mistral-medium-3"),
-    ("https://api.groq.com/openai/v1", "gpt-oss-120b"),
+    ("https://openrouter.ai/api/v1", "deepseek/deepseek-v4-pro"),
     ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-carbon"),
     ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-neon"),
-    ("https://gateway.invalid/v1", "gpt-6-astra"),
-    ("https://gateway.invalid/v1", "gemini-3-pro"),
+    ("http://127.0.0.1:8000/v1", "qwen3.8-max"),
+    ("http://127.0.0.1:8000/v1", "gpt-6-astra"),
+    ("http://127.0.0.1:8000/v1", "gemini-3-pro"),
 ])
 def test_chat_preserves_the_selected_effort(effort, host, model):
     body = providers.Chat().body(_dummy_agent(model, host, effort=effort))
@@ -206,6 +196,6 @@ def test_chat_preserves_the_selected_effort(effort, host, model):
 
 
 def test_chat_request_extra_remains_an_explicit_override():
-    agent = _dummy_agent("qwen3.8-max", "https://dashscope.aliyuncs.com/compatible-mode/v1", effort="high")
+    agent = _dummy_agent("qwen3.8-max", "http://127.0.0.1:8000/v1", effort="high")
     agent.cfg["request_extra"] = {"reasoning_effort": "low"}
     assert providers.Chat().body(agent)["reasoning_effort"] == "low"

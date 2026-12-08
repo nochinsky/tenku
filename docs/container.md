@@ -49,7 +49,7 @@ cd /path/to/tenku && docker build -t tenku .
 docker run --rm -it -v "$PWD":/work -v tenku-home:/tenku-home -e OPENAI_API_KEY tenku
 ```
 
-Use `-e ANTHROPIC_API_KEY` and `--provider anthropic` for Claude, or the variable your gateway uses.
+Use `-e ANTHROPIC_API_KEY` and `--provider anthropic` for Claude, or the variable your service uses.
 
 **With ChatGPT:** the sign-in returns to a port on 127.0.0.1, which the browser on your machine cannot reach inside a
 container. Sign in on your machine into a Tenku home kept only for the container, and mount that:

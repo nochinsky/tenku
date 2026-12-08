@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import time
 
 import pytest
 
@@ -284,76 +283,11 @@ def test_sessions_take_defaults_from_their_provider(tmp_path):
     assert plain["provider"] == "openai-responses" and plain["model"] == "gpt-6.1-sol"
 
 
-# ---- one gateway, two APIs: /model between GPT and Claude --------------------------------------------------------- #
-def test_transcripts_convert_between_responses_and_messages():
-    img = "data:image/png;base64,QUJD"
-    responses = [
-        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "look"},
-                                                        {"type": "input_image", "image_url": img}]},
-        {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc", "summary": []},
-        {"type": "message", "role": "assistant", "id": "msg_1", "content": [{"type": "output_text", "text": "Checking."}]},
-        {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "bash", "arguments": '{"command": "ls"}'},
-        {"type": "function_call_output", "call_id": "call_1", "output": "a.txt\n[exit 0, 0.0s]"},
-        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "[harness] turn 1"}]},
-    ]
-    claude = providers.convert(responses, providers.RESPONSES, providers.ANTHROPIC)
-    assert claude == [
-        {"role": "user", "content": [
-            {"type": "text", "text": "look"},
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}]},
-        {"role": "assistant", "content": [
-            {"type": "text", "text": "Checking."},
-            {"type": "tool_use", "id": "call_1", "name": "bash", "input": {"command": "ls"}}]},
-        {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "call_1", "content": "a.txt\n[exit 0, 0.0s]"}]},
-        {"role": "system", "content": "[harness] turn 1"},
-    ]
-    claude[1]["content"].insert(0, thinking("hmm", "sig"))
-    back = providers.convert(claude, providers.ANTHROPIC, providers.RESPONSES)
-    assert back == [
-        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "look"},
-                                                        {"type": "input_image", "image_url": img}]},
-        {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Checking."}]},
-        {"type": "function_call", "call_id": "call_1", "name": "bash", "arguments": '{"command": "ls"}'},
-        {"type": "function_call_output", "call_id": "call_1", "output": "a.txt\n[exit 0, 0.0s]"},
-        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "[harness] turn 1"}]},
-    ]
-    chat = providers.convert(back, providers.RESPONSES, providers.CHAT)
-    assert chat == [
-        {"role": "user", "content": [{"type": "text", "text": "look"},
-                                     {"type": "image_url", "image_url": {"url": img}}]},
-        {"role": "assistant", "content": "Checking.", "tool_calls": [
-            {"id": "call_1", "type": "function", "function": {"name": "bash", "arguments": '{"command": "ls"}'}}]},
-        {"role": "tool", "tool_call_id": "call_1", "content": "a.txt\n[exit 0, 0.0s]"},
-        {"role": "user", "content": "[harness] turn 1"},
-    ]
-    assert providers.convert(chat, providers.CHAT, providers.ANTHROPIC) == [
-        {"role": "user", "content": [
-            {"type": "text", "text": "look"},
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}]},
-        {"role": "assistant", "content": [
-            {"type": "text", "text": "Checking."},
-            {"type": "tool_use", "id": "call_1", "name": "bash", "input": {"command": "ls"}}]},
-        {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "call_1", "content": "a.txt\n[exit 0, 0.0s]"}]},
-        {"role": "user", "content": [{"type": "text", "text": "[harness] turn 1"}]},
-    ]
-    assert providers.convert(back, providers.RESPONSES, "unknown") is None
-
-
-def test_to_anthropic_sanitizes_tool_call_ids_that_violate_messages_api_pattern():
-    bad_id = "call_abc|item_xyz_" + "0" * 80
-    items = [{"type": "function_call", "call_id": bad_id, "name": "bash", "arguments": '{"command": "pwd"}'},
-             {"type": "function_call_output", "call_id": bad_id, "output": "/tmp"}]
-    claude = providers.convert(items, providers.RESPONSES, providers.ANTHROPIC)
-    tid = claude[0]["content"][0]["id"]
-    assert len(tid) <= 64 and "|" not in tid and claude[1]["content"][0]["tool_use_id"] == tid
 
 
 def test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field(tmp_path):
-    """DeepSeek thinking mode requires `reasoning_content` on assistant messages with tool_calls."""
+    """DeepSeek thinking models require `reasoning_content` on assistant messages with tool_calls, wherever served."""
     def second_turn(body):
-        assert body.get("thinking") == {"type": "enabled"}
         assistants = [m for m in body["messages"] if m["role"] == "assistant"]
         if any("reasoning_content" not in m or m["content"] is None for m in assistants):
             return ("error", 400, {"error": {"message": "Missing `reasoning_content` field in assistant message"}})
@@ -370,7 +304,7 @@ def test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing
     srv = FakeChat([{"reasoning": "step 1", "tool_calls": [("bash", {"command": "echo one"})]},
                     second_turn, third_turn])
     try:
-        h = chat_session(tmp_path, srv.url, model="deepseek-reasoner", reasoning_effort="high")
+        h = chat_session(tmp_path, srv.url, model="deepseek-reasoner")
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
@@ -435,12 +369,13 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     import sys
     from tenku import cli
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(sys, "stdin", io.StringIO("ds-secret-key\n"))
-    assert cli.main(["login", "deepseek"]) == 0
-    assert "New sessions use DeepSeek" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "stdin", io.StringIO("gm-secret-key\n"))
+    assert cli.main(["login", "gemini"]) == 0
+    assert "New sessions use Google Gemini" in capsys.readouterr().out
     cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
-    assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://api.deepseek.com/v1"
-    assert cfg["api_key_env"] == "DEEPSEEK_API_KEY" and cfg["model"] == "deepseek-v4-pro"
+    assert cfg["provider"] == "openai-chat"
+    assert cfg["api_base"] == "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert cfg["api_key_env"] == "GEMINI_API_KEY" and cfg["model"] == "gemini-4-neon"
     assert cfg["context_window"] == 1048576
 
 
@@ -458,108 +393,23 @@ def test_vendor_request_fields_and_thinking_switches():
         def __init__(self, api_base, model, effort="medium"):
             self.cfg = {"api_base": api_base, "model": model, "reasoning_effort": effort, "send_reasoning": "auto"}
 
-    ds = p.body(Stub("https://api.deepseek.com/v1", "deepseek-v4-pro", "medium"))
-    assert ds["thinking"] == {"type": "enabled"} and ds["reasoning_effort"] == "medium"
-    assert ds["messages"][2]["reasoning_content"] == ""
+    ds = p.body(Stub("https://openrouter.ai/api/v1", "deepseek/deepseek-v4-pro", "medium"))
+    assert ds["reasoning"] == {"effort": "medium"} and "thinking" not in ds and "reasoning_effort" not in ds
+    assert ds["messages"][2]["reasoning_content"] == ""            # the model's rule, through OpenRouter too
 
-    k3 = p.body(Stub("https://api.moonshot.cn/v1", "kimi-k3.1-pro", "max"))
-    assert k3["reasoning_effort"] == "max" and "thinking" not in k3 and k3["messages"][2]["reasoning_content"] == ""
-    k27 = p.body(Stub("https://api.moonshot.ai/v1", "kimi-k2.7-code", "none"))
-    assert k27["thinking"] == {"type": "enabled"}
-    k26 = p.body(Stub("https://api.moonshot.ai/v1", "kimi-k2.6", "none"))
-    assert k26["thinking"] == {"type": "disabled"}
-
-    mm3 = p.body(Stub("https://api.minimax.cn/v1", "MiniMax-M3", "high"))
-    assert mm3["thinking"] == {"type": "adaptive"}
-    mm3_off = p.body(Stub("https://api.minimax.io/v1", "MiniMax-M3", "none"))
-    assert mm3_off["thinking"] == {"type": "disabled"}
-    mm31 = p.body(Stub("https://api.minimax.io/v1", "MiniMax-M3.1-Flash", "none"))
-    assert "thinking" not in mm31 and "reasoning_effort" not in mm31
-
-    qw = p.body(Stub("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-max", "high"))
-    assert qw["enable_thinking"] is True and qw["reasoning_effort"] == "high"
-    qw_off = p.body(Stub("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen3.8-max", "none"))
-    assert qw_off["enable_thinking"] is False and "reasoning_effort" not in qw_off
-
-    glm53 = p.body(Stub("https://open.bigmodel.cn/api/paas/v4", "glm-5.3", "low"))
-    assert glm53["thinking"] == {"type": "enabled"} and glm53["reasoning_effort"] == "low"
-    glm5 = p.body(Stub("https://api.z.ai/api/paas/v4", "glm-5", "none"))
-    assert glm5["thinking"] == {"type": "disabled"}
+    # A local server gets reasoning_effort only for the models that take it, and no vendor's thinking switch.
+    qw = p.body(Stub("http://127.0.0.1:8000/v1", "qwen4-35b", "high"))
+    assert qw["reasoning_effort"] == "high" and "enable_thinking" not in qw
+    glm = p.body(Stub("http://127.0.0.1:8000/v1", "glm-5", "high"))
+    assert "thinking" not in glm and "reasoning_effort" not in glm and glm["messages"][2]["reasoning_content"] == ""
 
     gem4 = p.body(Stub("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-neon", "xhigh"))
     assert gem4["reasoning_effort"] == "xhigh"
     gem4c = p.body(Stub("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-carbon", "xhigh"))
     assert gem4c["reasoning_effort"] == "xhigh"
-    mis4 = p.body(Stub("https://api.mistral.ai/v1", "mistral-large-4", "medium"))
-    assert mis4["reasoning_effort"] == "medium"
-    groq_oss = p.body(Stub("https://api.groq.com/openai/v1", "openai/gpt-oss-120b", "low"))
-    assert groq_oss["reasoning_effort"] == "low"
+    gem_off = p.body(Stub("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-neon", "none"))
+    assert "reasoning_effort" not in gem_off
     assert providers.takes_system("claude-fable-5-2") is True
-
-
-def test_the_gateway_setting_picks_the_api_from_the_model_name(tmp_path):
-    session.save_setting("gateway", {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "GW_KEY"})
-    session.save_setting("model", "gw-gpt-6-astra")
-    gpt = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
-    assert (gpt["provider"], gpt["api_base"], gpt["api_key_env"], gpt["auth"]) == (
-        "openai-responses", "http://127.0.0.1:4000/v1", "GW_KEY", "api_key")
-    claude = json.loads((session.create(tmp_path, interactive=True, overrides={
-        "model": "my-gateway-claude-opus-5-5"}) / "config.json").read_text())
-    assert (claude["provider"], claude["api_base"], claude["model"]) == (
-        "anthropic", "http://127.0.0.1:4000", "my-gateway-claude-opus-5-5")
-    assert claude["context_window"] == 1000000                    # found under the name without the gateway prefix
-    gemini = json.loads((session.create(tmp_path, interactive=True, overrides={
-        "model": "gw-gemini-4-carbon"}) / "config.json").read_text())
-    assert (gemini["provider"], gemini["api_base"]) == ("openai-chat", "http://127.0.0.1:4000/v1")
-    session.save_setting("gateway", {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "GW_KEY",
-                                     "accounts": {"gw-": "team-a"}})
-    pinned = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
-    assert pinned["model"] == "gw-gpt-6-astra" and pinned["accounts"] == {"gw-": "team-a"}
-
-
-def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, monkeypatch):
-    from fakes import FakeResponses, call, say
-    from repl_driver import Driver, wait_until
-    monkeypatch.setenv("GW_KEY", "k")
-    gpt = FakeResponses([[call("bash", 1, command="echo hi")], [say("GPT here.")], [say("GPT again.")]])
-    claude = FakeAnthropic([[text("Claude here.")]])
-    try:
-        session.save_setting("gateway", {"api_base": gpt.url + "/v1", "api_key_env": "GW_KEY",
-                                         "anthropic_api_base": claude.url})
-        session.save_setting("model", "gpt-6-astra")
-        d = session.create(tmp_path, interactive=True)
-        drv = Driver(d, tmp_path)
-        drv.turn("run something")
-        drv.send("/model claude-opus-5-5\r")
-        wait_until(lambda: drv.app.asking == "Reasoning effort for claude-opus-5-5", what="its effort")
-        time.sleep(0.3)
-        drv.send("\r")                                              # server: none sent
-        wait_until(lambda: "Model: claude-opus-5-5 · server effort" in drv.out, what="the switch")
-        drv.turn("your turn, Claude")
-        drv.send("/model gpt-6-astra\r")
-        wait_until(lambda: drv.app.asking == "Reasoning effort for gpt-6-astra", what="its effort")
-        time.sleep(0.3)
-        drv.send("\r")
-        wait_until(lambda: "Model: gpt-6-astra" in drv.out, what="the switch back")
-        drv.turn("and GPT again")
-        drv.quit()
-    finally:
-        gpt.close()
-        claude.close()
-    body = claude.requests[0]
-    assert body["model"] == "claude-opus-5-5" and "add it as an image block to" in body["system"]
-    msgs = body["messages"]
-    tool_use = [b for m in msgs if m["role"] == "assistant" for b in m["content"] if b.get("type") == "tool_use"]
-    assert tool_use and tool_use[0]["id"] == "call_bash_1"
-    sent = json.dumps(msgs)
-    assert '"tool_result"' in sent and "was converted to the Anthropic Messages API format" in sent
-    assert "encrypted_content" not in sent and "reasoning" != msgs[0].get("type")
-    back = gpt.requests[-1]
-    assert "add it as an input_image part to" in back["instructions"]
-    assert any(i.get("type") == "function_call" and i["call_id"] == "call_bash_1" for i in back["input"])
-    assert "Claude here." in json.dumps(back["input"]) and "converted to the OpenAI Responses API format" in json.dumps(back["input"])
-    assert json.loads((d / "config.json").read_text())["provider"] == "openai-responses"
-    assert session.load_settings()["model"] == "gpt-6-astra" and "Claude here." in drv.out
 
 
 def test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive(tmp_path, monkeypatch):
@@ -634,58 +484,3 @@ def test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive(tmp_
         release.set()
         srv.shutdown()
         srv.server_close()
-
-
-def test_cancel_cuts_websocket_during_handshake(tmp_path, monkeypatch):
-    """Cancel while a WebSocket upgrade handshake is stalling must raise Cancelled immediately without _ws_off."""
-    import socket as _socket
-    import threading
-    import time
-
-    arrived = threading.Event()
-    release = threading.Event()
-    listener = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(2)
-    port = listener.getsockname()[1]
-
-    def accept_and_stall():
-        try:
-            conn, _ = listener.accept()
-            conn.recv(4096)
-            arrived.set()
-            release.wait(30)
-            conn.close()
-        except OSError:
-            pass
-
-    threading.Thread(target=accept_and_stall, daemon=True).start()
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    try:
-        d = tmp_path / "ws"
-        d.mkdir()
-        (d / "config.json").write_text(json.dumps({
-            "model": "gpt-6-astra", "provider": "openai-responses", "api_base": f"http://127.0.0.1:{port}/v1",
-            "auth": "api_key", "workdir": str(tmp_path), "mid_turn_steering": "on",
-        }))
-        (d / "prompt.md").write_text("You are a test agent.\n")
-        mod = load_runtime(d)
-        ag = mod.Agent(d)
-        ag.steerable = True
-        ag.start()
-
-        def cancel_soon():
-            assert arrived.wait(5), "ws handshake never reached server"
-            ag.cancel()
-
-        t = threading.Thread(target=cancel_soon, daemon=True)
-        t.start()
-        t0 = time.monotonic()
-        with pytest.raises(mod.Cancelled):
-            ag.submit("hello ws")
-        assert time.monotonic() - t0 < 2.0
-        assert ag._ws_off is False
-        t.join(2)
-    finally:
-        release.set()
-        listener.close()

@@ -25,8 +25,6 @@ def config_of(settings: dict) -> dict:
 
 
 def label(config: dict) -> str:
-    if config.get("gateway"):
-        return "Gateway"
     for spec in session.SERVICES.values():
         if identity(config)[:3] == identity(spec)[:3]:
             return spec["label"]
@@ -40,8 +38,7 @@ def identity(config: dict) -> tuple:
     mode = config.get("auth") or "auto"
     if mode == "auto" and (name != providers.RESPONSES or base != prov.api_base.rstrip("/")):
         mode = "api_key"
-    return (name, base, config.get("api_key_env") or prov.api_key_env, mode,
-            config.get("gateway"))
+    return (name, base, config.get("api_key_env") or prov.api_key_env, mode)
 
 
 def materialize(settings: dict) -> dict:

@@ -17,7 +17,7 @@ from tenku.runtime import auth, providers
 # ---- settings ------------------------------------------------------------------------------------------------------ #
 def test_settings_that_are_not_valid_json_stop_the_command_line_and_are_never_written_over(isolated_home, capsys):
     isolated_home.mkdir(parents=True)
-    broken = '{"model": "gpt-6-astra", "gateway": {"api_base": "http://127.0.0.1:4000/v1"},\n "theme": "dark",}\n'
+    broken = '{"model": "gpt-6-astra", "api_base": "http://127.0.0.1:4000/v1",\n "theme": "dark",}\n'
     (isolated_home / "config.json").write_text(broken)
 
     assert cli.main(["sessions"]) == 2
@@ -56,7 +56,20 @@ def test_print_mode_without_credentials_says_how_to_get_them_and_sends_nothing(t
     assert not list(session.sessions_dir().iterdir())                         # no session is left behind
 
 
-def test_a_gateway_or_a_local_server_needs_no_credentials():
+def test_only_the_kept_services_are_presets_and_an_old_gateway_setting_is_ignored(isolated_home, tmp_path, capsys):
+    kept = {"openai", "anthropic", "openrouter", "gemini", "llamacpp"}
+    assert set(cli.KEY_SERVICES) == kept and set(session.SERVICES) == kept
+    with pytest.raises(SystemExit):
+        cli.main(["login", "deepseek"])
+    assert "invalid choice" in capsys.readouterr().err
+    session.save_setting("gateway", {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "GW_KEY"})
+    session.save_setting("provider", "anthropic")
+    cfg = session.new_config(tmp_path, interactive=True, overrides={"model": "claude-opus-5-5"})
+    assert cfg["provider"] == "anthropic" and cfg["api_base"] == providers.get("anthropic").api_base
+    assert "gateway" not in cfg and "accounts" not in cfg
+
+
+def test_a_local_server_needs_no_credentials():
     assert session.credentials_problem({"provider": "openai-responses", "api_base": "http://127.0.0.1:4000/v1"}) is None
     assert session.credentials_problem({"provider": "openai-chat", "api_base": "http://127.0.0.1:11434/v1"}) is None
     assert session.credentials_problem({"provider": "openai-responses", "auth": "none"}) is None

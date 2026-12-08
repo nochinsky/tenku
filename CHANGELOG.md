@@ -6,6 +6,17 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+### Removed
+- The service presets for DeepSeek, Moonshot Kimi, Alibaba Qwen, Z.ai and Zhipu GLM, MiniMax, xAI (Grok), Groq and
+  Mistral. Their models are still reachable through OpenRouter. `tenku login` now offers OpenAI (ChatGPT plan or API
+  key), Anthropic, OpenRouter, Gemini and llama.cpp; another local server such as vLLM is set as `openai-chat` with
+  its `api_base` in `~/.tenku/config.json`. A setup with a removed service keeps working as a plain
+  OpenAI-compatible one, without its vendor-specific effort fields.
+- Gateway support: the `gateway` and `accounts` settings, and `/model` moving a session between APIs. A `gateway`
+  entry left in `config.json` is ignored.
+- WebSocket mode for OpenAI: a message sent while the model works is delivered at its next step, as with every other
+  provider, instead of interrupting the reply it is writing.
+
 ## [0.3.2] - 2026-12-08
 
 ### Fixed

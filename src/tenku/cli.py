@@ -30,18 +30,6 @@ KEY_SERVICES = {
     "anthropic": ("Anthropic", providers.ANTHROPIC, "ANTHROPIC_API_KEY"),
     "openrouter": ("OpenRouter", providers.CHAT, "OPENROUTER_API_KEY"),
     "gemini": ("Google Gemini", providers.CHAT, "GEMINI_API_KEY"),
-    "deepseek": ("DeepSeek", providers.CHAT, "DEEPSEEK_API_KEY"),
-    "kimi": ("Moonshot Kimi", providers.CHAT, "MOONSHOT_API_KEY"),
-    "kimi-cn": ("Moonshot Kimi (CN)", providers.CHAT, "MOONSHOT_API_KEY"),
-    "qwen": ("Alibaba Qwen", providers.CHAT, "DASHSCOPE_API_KEY"),
-    "qwen-cn": ("Alibaba Qwen (CN)", providers.CHAT, "DASHSCOPE_API_KEY"),
-    "zai": ("Z.ai GLM", providers.CHAT, "ZAI_API_KEY"),
-    "zhipu": ("Zhipu GLM (CN)", providers.CHAT, "ZHIPU_API_KEY"),
-    "minimax": ("MiniMax", providers.CHAT, "MINIMAX_API_KEY"),
-    "minimax-cn": ("MiniMax (CN)", providers.CHAT, "MINIMAX_API_KEY"),
-    "xai": ("xAI", providers.CHAT, "XAI_API_KEY"),
-    "groq": ("Groq", providers.CHAT, "GROQ_API_KEY"),
-    "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
     "llamacpp": ("llama.cpp", providers.CHAT, "LLAMACPP_API_KEY"),
 }
 Chooser = Callable[[list[str]], "str | None"]       # picks one model of a server's list; None: the first
@@ -333,8 +321,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if not found:
         print("No API keys (`tenku login openai`, `tenku login anthropic`, or the environment).")
     settings = session.load_settings()
-    print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
-          + (" (through the gateway in config.json)" if session.gateway() else ""))
+    print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}")
     print(f"Credentials: {store.path}")
     return 0 if signed_in or found else 1
 
@@ -353,17 +340,17 @@ def cmd_models(args: argparse.Namespace) -> int:
         else:
             print("Catalog sync is disabled (`model_catalog_url` is empty/null) or returned no entries.")
         return 0
-    settings, gw = session.load_settings(), None if args.provider else session.gateway()
+    settings = session.load_settings()
     name = args.provider or settings.get("provider") or providers.RESPONSES
     prov = providers.get(name)
     mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
-    base = str((gw or {}).get("api_base") or (mine and settings.get("api_base")) or prov.api_base)
-    env = str((gw or {}).get("api_key_env") or (mine and settings.get("api_key_env")) or prov.api_key_env)
+    base = str((mine and settings.get("api_base")) or prov.api_base)
+    env = str((mine and settings.get("api_key_env")) or prov.api_key_env)
     if not base:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
     try:
-        if name == providers.RESPONSES and not gw and auth.Store().has_login():
+        if name == providers.RESPONSES and auth.Store().has_login():
             token = auth.Store().access_token()
             models = auth.list_models(token, base)
             session.refresh_models(token, base)
@@ -1115,8 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
                                      "`login openai`, `login anthropic`")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", *KEY_SERVICES],
                    help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key")
-    p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
-                   'or another service that config.json names with "api_key_env"')
+    p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a "
+                   'service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
     p.add_argument("--address", help="where your server listens, for llamacpp: host:port or a URL "
                    "(asked for when not given)")
@@ -1194,7 +1181,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("update", help="update Tenku to its newest release").set_defaults(
         func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
-    p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")
+    p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. openrouter, gemini)")
     p.add_argument("--provider", default=argparse.SUPPRESS, choices=["openai-responses", "anthropic", "openai-chat"])
     p.add_argument("--api-base", default=argparse.SUPPRESS, help="API base URL")
     p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the API key")

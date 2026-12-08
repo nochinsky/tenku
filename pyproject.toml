@@ -26,7 +26,7 @@ classifiers = [
 requires-python = ">=3.14"
 # httpx2 is held to one minor series: net.hook (Esc cuts a model call at once) reaches into its connection pools,
 # which are not public API. Raise the bound after the cancel tests pass on the new version.
-dependencies = ["prompt_toolkit>=3.0.43", "rich>=13.7", "httpx2[ws]>=2.13,<2.14"]
+dependencies = ["prompt_toolkit>=3.0.43", "rich>=13.7", "httpx2>=2.13,<2.14"]
 
 [project.urls]
 Homepage = "https://github.com/nochinsky/tenku"
