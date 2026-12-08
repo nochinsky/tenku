@@ -6,6 +6,16 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-08
+
+### Fixed
+- A llama.cpp model's context size was not corrected after updating from 0.3.0: sessions kept the 1,048,576 it had
+  cached until the next `tenku login llamacpp`. A session on a llama.cpp server now asks it for the current sizes
+  when it starts (also catching a server restarted with another `--ctx-size`) and corrects the window.
+- With a ChatGPT sign-in, the daily model-list refresh at the start of a session went to the session's server
+  whatever it was, so a llama.cpp server or a gateway could be sent the ChatGPT access token. It now goes to
+  OpenAI only.
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed
