@@ -575,6 +575,9 @@ def test_the_model_picker_takes_a_name_it_does_not_list(tmp_path):
         time.sleep(0.2)
         drv.send("my-own-model\r")
         wait_until(lambda: drv.app.agent.cfg["model"] == "my-own-model", what="the typed name")
+        asked(drv, "Reasoning effort for my-own-model")                   # a new model: its effort is asked
+        time.sleep(0.2)
+        drv.send("\x1b")
         back(drv)
         drv.send("\x1bp")                                                  # Alt-P opens the picker too
         asked(drv, "Model")

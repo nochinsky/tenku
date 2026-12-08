@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,9 @@ KEY_SERVICES = {
     "xai": ("xAI", providers.CHAT, "XAI_API_KEY"),
     "groq": ("Groq", providers.CHAT, "GROQ_API_KEY"),
     "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
+    "llamacpp": ("llama.cpp", providers.CHAT, "LLAMACPP_API_KEY"),
 }
+Chooser = Callable[[list[str]], "str | None"]       # picks one model of a server's list; None: the first
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `tenku` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Tenku harness. Call the bash tool with command "
@@ -94,7 +97,7 @@ def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
 
 
 def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
-             service: str | None = None) -> tuple[list[str], bool]:
+             service: str | None = None, choose: Chooser | None = None) -> tuple[list[str], bool]:
     """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
     *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
     person, and whether another provider/service is still the default."""
@@ -106,17 +109,57 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
             f"{name} is not set in the environment."]
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
-    preset = session.SERVICES.get(service or "") or {}
-    extra = {k: preset[k] for k in ("api_base", "api_key_env", "model") if k in preset and provider == providers.CHAT}
+    extra = preset_extra(service, provider, choose)
+    if provider == providers.CHAT and "api_base" in extra and not extra.get("model"):
+        said.append(f"No model was found at {extra['api_base']}; is the server running? Pick one later with /model, "
+                    'or set "model" in config.json.')
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
-    same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")
+    same_service = current == provider and all(settings.get(k) == v for k, v in extra.items()
+                                                     if k not in ("model", "reasoning_effort"))
     if default or (not same_service and not others):                # the only credential there is: use it
         dropped = session.set_default_provider(provider, extra)
         said.append(f"New sessions use {label}" + (f" (removed the previous provider's {', '.join(dropped)} from "
                                                    f"{session.settings_path()})." if dropped else "."))
         return said, False
     return said, not same_service
+
+
+def preset_extra(service: str | None, provider: str | None, choose: Chooser | None = None) -> dict[str, Any]:
+    """The settings a service preset gives new sessions. A preset without a model (a local server) is asked which
+    ones it serves, with the key a session would use, which also caches their context windows; *choose* picks
+    one when there are several (else the first)."""
+    from tenku import session
+    preset = session.SERVICES.get(service or "") or {}
+    if provider != providers.CHAT:
+        return {}
+    extra = {k: preset[k] for k in ("api_base", "api_key_env", "model", "reasoning_effort") if k in preset}
+    if preset.get("api_base") and not preset.get("model"):
+        try:
+            key = providers.api_key(str(preset.get("api_key_env") or "")) or ""
+            slugs = [m["slug"] for m in session.refresh_models(key, preset["api_base"], provider) if m["slug"]]
+        except Exception:  # noqa: BLE001  (not running yet: the person is told, and /model can pick one later)
+            slugs = []
+        if slugs:
+            extra["model"] = (choose(slugs) if choose and len(slugs) > 1 else None) or slugs[0]
+    return extra
+
+
+def choose_on_terminal(slugs: list[str]) -> str | None:
+    """The model picked from a numbered list typed into; None (the first) without a terminal to ask on."""
+    if not sys.stdin.isatty():
+        return None
+    print("The server has these models:")
+    for n, slug in enumerate(slugs, 1):
+        print(f"  {n}. {slug}")
+    while True:
+        try:
+            got = input(f"Which one? [1-{len(slugs)}, Enter for 1] ").strip() or "1"
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        if got.isdigit() and 1 <= int(got) <= len(slugs):
+            return slugs[int(got) - 1]
 
 
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
@@ -128,7 +171,8 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     if not key:
         print("No key given; nothing was saved.", file=sys.stderr)
         return 1
-    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service)
+    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
+                                   choose=choose_on_terminal)
     print("\n".join(said))
     if other_default:
         from tenku import session

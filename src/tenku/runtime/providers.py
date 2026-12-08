@@ -283,11 +283,11 @@ class Responses:
         cfg = agent.cfg
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
                  for it in self.sendable(agent.items)]
-        effort = cfg.get("reasoning_effort") or "medium"
+        reasoning = {"effort": cfg["reasoning_effort"]} if cfg.get("reasoning_effort") else {}
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
-            "reasoning": {"effort": effort},
+            "reasoning": reasoning,
             "store": False, "include": ["reasoning.encrypted_content"],
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }
@@ -1157,8 +1157,8 @@ class Anthropic:
             if cfg.get("reasoning_summary"):
                 thinking["display"] = "summarized"
             params["thinking"] = thinking
-            effort = str(cfg.get("reasoning_effort") or "medium")
-            params["output_config"] = {"effort": effort}
+            if cfg.get("reasoning_effort"):                  # none chosen: the API's own default
+                params["output_config"] = {"effort": str(cfg["reasoning_effort"])}
         if not cfg.get("parallel_tool_calls", True):
             params["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
         return params

@@ -436,7 +436,15 @@ def list_models(token: str, api_base: str = RESOURCE) -> list[dict[str, Any]]:
     """Models this credential may use, in the server's order. Plan sign-in returns {"models": [...]} with slug,
     display_name and visibility (show only "list"); an API key returns the standard {"data": [{"id": ...}]}."""
     data = get_json(f"{api_base.rstrip('/')}/models", token)
-    if isinstance(data.get("models"), list):
+    plan = plan_models(data)
+    if plan:
         return [{"slug": m.get("slug"), "name": m.get("display_name") or m.get("slug")}
-                for m in data["models"] if m.get("visibility", "list") == "list" and m.get("slug")]
+                for m in plan if m.get("visibility", "list") == "list"]
     return [{"slug": m.get("id"), "name": m.get("id")} for m in data.get("data") or [] if m.get("id")]
+
+
+def plan_models(data: Any) -> list[dict[str, Any]]:
+    """The plan sign-in's {"models": [{"slug": ...}]}. llama.cpp also answers with a "models" list, in Ollama's
+    format (no slugs) beside the standard "data", so the list counts only when its entries have slugs."""
+    models = data.get("models") if isinstance(data, dict) else None
+    return [m for m in models if isinstance(m, dict) and m.get("slug")] if isinstance(models, list) else []

@@ -6,6 +6,19 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+### Added
+- `tenku login llamacpp` (also under /login): a local llama.cpp server at `http://127.0.0.1:8080/v1`. Its key is saved
+  as `LLAMACPP_API_KEY`; you pick one of the models it serves, each model's context size is asked of the server, and
+  no reasoning effort is sent or asked for, so the server's own settings apply.
+- Switching models with `/model` asks for that model's reasoning effort, offering only the levels that change the
+  request, with your last pick for it first. Picks are remembered per model; `/effort server` sends none.
+
+### Changed
+- There is no built-in reasoning effort (was `high`): until one is picked, none is sent and the provider decides.
+
+### Fixed
+- The model list of a llama.cpp server came back empty: its Ollama-style `"models"` list was read instead of `"data"`.
+
 ## [0.2.0] - 2026-12-03
 
 The first release of Tenku, a personal fork of microsoft/FreeHand, branched at upstream commit `bea8d8b` (0.1.0

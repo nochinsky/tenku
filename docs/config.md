@@ -24,7 +24,7 @@ replaced by defaults and never written over.
 |---|---|---|---|
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
-| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
+| `reasoning_effort` | `low` … `max`, or `null`: none sent | `null` | the connection's; `--effort` overrides it |
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
@@ -62,10 +62,15 @@ errors keep the provider's details.
 
 ### Reasoning effort
 
-For providers with an effort field, Tenku sends the selected `reasoning_effort` unchanged. It does not
-upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
-level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
-have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
+There is no built-in effort: with `null` no effort field is sent and the provider's server decides. `/model`
+asks for the effort of the model switched to and `/effort` changes it; both keep it per model, as
+`"model_options": {"<model>": {"reasoning_effort": "high"}}` in the connection's settings, which a new session on
+that model starts with. For providers with an effort field, Tenku sends the selected `reasoning_effort` unchanged.
+It does not upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a
+supported level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
+have a numeric or named effort control, and are not asked about. For Chat Completions, `request_extra` remains an
+explicit wire override. A llama.cpp server (`tenku login llamacpp`) is never asked about either: it keeps the
+reasoning and sampling settings it was started with.
 
 ### Credentials
 
