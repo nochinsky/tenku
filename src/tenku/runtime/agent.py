@@ -1205,11 +1205,20 @@ class Agent:
         m["last_context_tokens"] = inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        timings = resp.get("timings")
+        if timings:                                         # a server that says how long its work took (llama.cpp)
+            served = m.setdefault("server", {})
+            for k in ("prompt_tokens", "prompt_s", "output_tokens", "output_s"):
+                served[k] = round(served.get(k, 0) + timings[k], 3)
+            m["last_timings"] = timings
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
-                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"),
+                     **({"timings": timings} if timings else {}))
+        if timings:
+            self.observe("timings", context_tokens=inp, **timings)
 
     # ---- tools ------------------------------------------------------------------------------------------------------ #
     def out_path(self, k: int) -> Path:

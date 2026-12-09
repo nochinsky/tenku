@@ -113,7 +113,8 @@ class FakeAnthropic(_Server):
 
 class FakeChat(_Server):
     """Each script entry is a dict {"content": str, "tool_calls": [(name, args[, extra])], "reasoning": str,
-    "reasoning_details": list}, ("error", status, payload), ("json", entry), or a callable taking the request body."""
+    "reasoning_details": list, "timings": llama.cpp's timings}, ("error", status, payload), ("json", entry), or a
+    callable taking the request body."""
 
     def __init__(self, script, usage=None):
         self.script = list(script)
@@ -137,8 +138,10 @@ class FakeChat(_Server):
                                           "function": {"name": t[0], "arguments": json.dumps(t[1])},
                                           **(t[2] if len(t) > 2 else {})}
                                          for n, t in enumerate(e["tool_calls"])]
-                send_json(handler, 200, {"model": body["model"], "usage": u, "choices": [
-                    {"index": 0, "message": msg, "finish_reason": "tool_calls" if e.get("tool_calls") else "stop"}]})
+                send_json(handler, 200, {"model": body["model"], "usage": u, **({"timings": e["timings"]} if
+                                                                                 e.get("timings") else {}),
+                                         "choices": [{"index": 0, "message": msg, "finish_reason":
+                                                      "tool_calls" if e.get("tool_calls") else "stop"}]})
                 return
             chunks = []
             if entry.get("reasoning"):
@@ -156,7 +159,9 @@ class FakeChat(_Server):
                      "function": {"name": name, "arguments": raw[:5]}, **extra}]}}]})
                 chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
                     {"index": n, "function": {"arguments": raw[5:]}}]}}]})
-            chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls" if entry.get("tool_calls") else "stop"}]})
+            finish = "tool_calls" if entry.get("tool_calls") else "stop"
+            chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
+                           **({"timings": entry["timings"]} if entry.get("timings") else {})})
             chunks.append({"choices": [], "usage": u, "model": body["model"]})
             _sse(handler, [(None, c) for c in chunks] + [(None, "[DONE]")])
 

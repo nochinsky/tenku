@@ -56,6 +56,12 @@ need. Tenku sends no temperature or sampling settings to it: the ones the server
 effort is the server's own default until you pick one; `/model` and `/effort` offer the efforts the server says the
 model's chat template takes (llama.cpp lists them in `/props`), and none when it lists none.
 
+llama.cpp says how long each reply took. The footer shows the last reply's speed (`62 tok/s`), `/usage` how many
+tokens the server read and wrote over the session and how fast, and a line in the conversation says when a call
+missed the server's cache: when it read most of the conversation again, at least 4,096 tokens, taking 5 seconds or
+more. That happens on the first call of a resumed session, after the model edits the start of its context, after
+another effort is picked, and when the server was restarted or evicted the session for another one.
+
 There is no built-in reasoning effort. Until you pick one, none is sent and the provider's server uses its own
 default; the footer says `server effort`. Switching to a model with `/model` asks for its effort, offering only the
 levels that change what is sent for that model, with the one you last picked for it first. `/effort` changes it
@@ -75,7 +81,7 @@ The conversation scrolls up: your messages, the model's replies as rendered Mark
 ("Read 2 files, ran 3 shell commands"), and a line whenever the model edits its own context. A command that failed
 stays under that line with how it ended and the end of its output; Ctrl-O shows every command with all of its output.
 While the model works, a line above the input names the command that is running and for how long. Below sit the
-input and a footer with the model, context use and cost.
+input and a footer with the model, context use and cost (with a llama.cpp server, the last reply's speed).
 
 | Key | What it does |
 |---|---|

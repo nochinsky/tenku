@@ -223,12 +223,49 @@ def effort_levels(cfg: dict[str, Any]) -> tuple[str, ...]:
 
 
 def footer_parts(agent: Agent) -> tuple[str, str]:
-    """The footer around its context bar: model and effort before it, cost after."""
+    """The footer around its context bar: model and effort before it, cost and the last reply's speed after."""
     m, cfg = agent.meta, agent.cfg
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
+    speed = rate(m.get("last_timings") or {}, "output")
+    if speed and (m.get("last_timings") or {}).get("output_tokens", 0) >= MIN_SPEED_TOKENS:
+        after.append(f"{speed:.0f} tok/s")
     return model_effort(cfg), " · ".join(after)
+
+
+# A reply this short is mostly the server's overhead: its speed would mislead.
+MIN_SPEED_TOKENS = 16
+# A call that read this many tokens anew, taking this long, and more than it took from the cache missed it.
+MISS_TOKENS, MISS_S = 4096, 5.0
+
+
+def rate(timings: dict[str, Any], part: str) -> float | None:
+    """Tokens per second of a server's prompt or output work, from its timings (None when it took no time)."""
+    tokens, secs = timings.get(f"{part}_tokens") or 0, timings.get(f"{part}_s") or 0
+    return tokens / secs if tokens and secs > 0 else None
+
+
+def missed_cache(timings: dict[str, Any]) -> bool:
+    """Whether a call read most of its prompt anew, long enough to notice: an edit near its start, another
+    effort, a server restarted or a resumed session."""
+    read = timings.get("prompt_tokens") or 0
+    return read >= MISS_TOKENS and read > (timings.get("cached_tokens") or 0) and \
+        (timings.get("prompt_s") or 0) >= MISS_S
+
+
+def server_text(meta: dict[str, Any]) -> str:
+    """What a server that reports its timings did over the session, for /usage: "" for one that does not."""
+    s = meta.get("server") or {}
+    if not s.get("prompt_s") and not s.get("output_s"):
+        return ""
+    parts = []
+    for part, verb in (("prompt", "read"), ("output", "wrote")):
+        speed = rate(s, part)
+        parts.append(f"{verb} {kfmt(s.get(f'{part}_tokens', 0))} tokens in {tui.duration(s.get(f'{part}_s', 0))}"
+                     + (f" ({speed:,.0f} tok/s)" if speed else ""))
+    return "The server " + " · ".join(parts)
+
 
 
 def key_text(env: str) -> str:
@@ -815,6 +852,9 @@ class Renderer:
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
             self.user(str(data.get("text", "")))
+        elif kind == "timings" and missed_cache(data):
+            self.notice(f"Not cached: the server read {kfmt(data['prompt_tokens'])} tokens of the conversation again "
+                        f"({tui.duration(data['prompt_s'])})")
 
     def find_title(self, final: bool) -> None:
         """Reasoning summaries arrive as "**Title**" followed by a paragraph. While the step is under way its title is
@@ -2425,6 +2465,8 @@ class Interactive:
             calls = m["model_calls"]
             self.say(f"This session: {calls} model call{'s' * (calls != 1)} · in {m['input_tokens']:,}{cached} · "
                      f"out {m['output_tokens']:,}{cost}")
+            if server_text(m):
+                self.say(server_text(m), "dim")
             if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
                 self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
         elif cmd == "/login":
@@ -3044,7 +3086,7 @@ class JsonEvents:
             self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
-        elif kind == "retry":
+        elif kind in ("retry", "timings"):
             self.emit({"type": kind, **data})
 
     def close_line(self) -> None:

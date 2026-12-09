@@ -18,7 +18,7 @@ from rich.console import Console
 from fake_providers import FakeChat
 from fakes import load_runtime, make_session, send_json
 from tenku import cli, session, ui
-from tenku.runtime import auth
+from tenku.runtime import auth, providers
 from test_runtime import serve
 
 KEY = "local-test-key"
@@ -383,3 +383,71 @@ def test_a_restarted_server_s_efforts_reach_a_session_when_it_starts(isolated_ho
         server.shutdown()
     assert app.agent.cfg["reasoning_levels"] == LEVELS and ui.effort_levels(app.agent.cfg) == tuple(LEVELS)
     assert json.loads((app.dir / "config.json").read_text())["reasoning_levels"] == LEVELS
+
+
+def timings(prompt=1200, prompt_ms=800.0, cached=30000, out=240, out_ms=4000.0):
+    """llama.cpp's timings of one reply, as it sends them with the last chunk."""
+    return {"cache_n": cached, "prompt_n": prompt, "prompt_ms": prompt_ms,
+            "prompt_per_second": prompt / prompt_ms * 1e3, "predicted_n": out, "predicted_ms": out_ms,
+            "predicted_per_second": out / out_ms * 1e3}
+
+
+@pytest.mark.parametrize("json_reply", [False, True])
+def test_the_servers_timings_are_kept_and_summed(tmp_path, json_reply):
+    first = {"tool_calls": [("bash", {"command": "echo hello > hello.txt"})], "timings": timings()}
+    last = {"content": "done", "timings": timings(prompt=300, prompt_ms=200.0, out=60, out_ms=1000.0)}
+    srv = FakeChat([("json", first), ("json", last)] if json_reply else [first, last])
+    try:
+        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model=MODEL, pricing_per_token=None,
+                         stream=not json_reply)
+        agent = load_runtime(h).Agent(h)
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert agent.meta["server"] == {"prompt_tokens": 1500, "prompt_s": 1.0, "output_tokens": 300, "output_s": 5.0}
+    assert agent.meta["last_timings"]["output_tokens"] == 60
+    calls = [e for e in map(json.loads, (h / "log" / "journal.jsonl").read_text().splitlines())
+             if e["kind"] == "model_call" and "timings" in e]
+    assert [c["timings"]["prompt_tokens"] for c in calls] == [1200, 300]
+    assert ui.footer_parts(agent)[1] == "60 tok/s"
+    assert ui.server_text(agent.meta) == ("The server read 1.5K tokens in 1s (1,500 tok/s) · "
+                                          "wrote 300 tokens in 5s (60 tok/s)")
+
+
+def test_a_server_without_timings_shows_no_speed(tmp_path):
+    srv = FakeChat([{"content": "done"}])
+    try:
+        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model=MODEL, pricing_per_token=None)
+        agent = load_runtime(h).Agent(h)
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert "server" not in agent.meta and ui.footer_parts(agent)[1] == "" and ui.server_text(agent.meta) == ""
+
+
+def test_a_reply_too_short_to_time_shows_no_speed():
+    agent = SimpleNamespace(meta={"last_timings": timings(out=5, out_ms=50.0), "cost_known": False, "input_tokens": 1},
+                            cfg={"model": MODEL})
+    assert ui.footer_parts(agent)[1] == ""
+
+
+@pytest.mark.parametrize("t, said", [
+    (timings(prompt=85000, prompt_ms=41000.0, cached=200), "Not cached: the server read 85.0K tokens of the "
+                                                            "conversation again (41s)"),
+    (timings(prompt=2000, prompt_ms=41000.0, cached=0), None),                       # little to read, however slow
+    (timings(prompt=6000, prompt_ms=3000.0, cached=0), None),                        # quick enough not to matter
+    (timings(prompt=6000, prompt_ms=9000.0, cached=90000), None),                    # mostly cached
+])
+def test_a_missed_cache_is_said_in_the_scrollback(t, said):
+    buf = io.StringIO()
+    r = ui.Renderer(Console(file=buf, force_terminal=False, width=120, highlight=False))
+    r("timings", {"context_tokens": 90000, **providers.Chat.timings(t)})
+    assert (said in buf.getvalue()) if said else "Not cached" not in buf.getvalue()
+
+
+def test_usage_says_what_the_server_did(isolated_home, tmp_path):
+    app = interactive(tmp_path)
+    app.agent.meta["server"] = {"prompt_tokens": 90000, "prompt_s": 60.0, "output_tokens": 3000, "output_s": 50.0}
+    app.command("/usage")
+    assert "The server read 90.0K tokens in 1m 00s (1,500 tok/s) · wrote 3.0K tokens in 50s (60 tok/s)" in \
+        app.c.file.getvalue()

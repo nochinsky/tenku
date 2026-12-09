@@ -603,10 +603,25 @@ class Chat:
         if msg.get("reasoning_details"):
             out["reasoning_details"] = msg["reasoning_details"]
         return {"output": out, "usage": self.usage(data.get("usage") or {}), "model": data.get("model"),
+                "timings": self.timings(data.get("timings")),
                 "status": "incomplete" if choice.get("finish_reason") == "length" else "completed",
                 "refusal": {"type": "refusal"} if msg.get("refusal") or choice.get("finish_reason") == "content_filter"
                 else None,
                 "incomplete_details": {"reason": "length"} if choice.get("finish_reason") == "length" else None}
+
+    @staticmethod
+    def timings(t: Any) -> dict[str, Any] | None:
+        """llama.cpp's `timings` of a reply, in Tenku's names: the prompt tokens it processed (prompt_tokens) and
+        took from its cache (cached_tokens), the tokens it generated (output_tokens), and the seconds each took.
+        None from a server that sends none."""
+        if not isinstance(t, dict) or "prompt_n" not in t:
+            return None
+        try:
+            return {"prompt_tokens": int(t.get("prompt_n") or 0), "prompt_s": float(t.get("prompt_ms") or 0) / 1000,
+                    "cached_tokens": int(t.get("cache_n") or 0), "output_tokens": int(t.get("predicted_n") or 0),
+                    "output_s": float(t.get("predicted_ms") or 0) / 1000}
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def usage(u: dict[str, Any]) -> dict[str, Any]:
@@ -629,6 +644,7 @@ class Chat:
         reasoning_details: list[dict[str, Any]] = []
         calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] = {}
+        timings = None
         done = False
         started_reasoning = False
         refused = False
@@ -646,6 +662,7 @@ class Chat:
             model = chunk.get("model") or model
             if chunk.get("usage"):
                 usage = chunk["usage"]
+            timings = chunk.get("timings") or timings          # llama.cpp: with the last chunks
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
                 refused = refused or bool(delta.get("refusal"))
@@ -692,7 +709,7 @@ class Chat:
             msg["reasoning_content"] = reasoning
         if reasoning_details:
             msg["reasoning_details"] = reasoning_details
-        return {"output": msg, "usage": self.usage(usage), "model": model,
+        return {"output": msg, "usage": self.usage(usage), "model": model, "timings": self.timings(timings),
                 "status": "incomplete" if finish == "length" else "completed",
                 "refusal": {"type": "refusal"} if refused or finish == "content_filter" else None,
                 "incomplete_details": {"reason": "length"} if finish == "length" else None}
