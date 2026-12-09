@@ -49,7 +49,7 @@ SERVICES: dict[str, dict[str, Any]] = {
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
-    # The server's own sampling and reasoning settings apply: no effort is sent, and the model is the one it serves.
+    # The server's own sampling settings apply, and its reasoning effort until one it lists in /props is picked.
     "llamacpp": {"label": "llama.cpp", "provider": providers.CHAT, "api_key_env": "LLAMACPP_API_KEY",
                  "api_base": "http://127.0.0.1:8080/v1", "reasoning_effort": None, "ask_api_base": True},
 }
@@ -163,9 +163,10 @@ def sync_connection(data: dict[str, Any]) -> None:
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults."""
     options = config.get("model_options") or {}
+    levels = model_info(model).get("reasoning_levels") if model_info(model).get("llamacpp") else None
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        return {"context_window": window or context_window(model)}
+        return {"context_window": window or context_window(model), "reasoning_levels": levels}
     defaults = config.get("model_defaults") or {}
     changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra")}
     changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
@@ -173,6 +174,7 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None or k == "reasoning_effort"})
     if not changed.get("context_window"):
         changed["context_window"] = context_window(model)
+    changed["reasoning_levels"] = levels
     return changed
 
 
@@ -266,11 +268,20 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
         ]
         for m, raw in zip(models, listed):
             if raw.get("owned_by") == "llamacpp":
-                m["llamacpp"] = True                    # its server's settings apply: no effort is asked for
+                m["llamacpp"] = True
                 # its context_length is what the model was trained for, often far more than the server holds
                 m["context_window"] = llamacpp_launch_context(raw)
-                if m["context_window"] is None and len(listed) == 1:   # one model, no router: /props is its own
-                    m["context_window"] = llamacpp_context(token, api_base)
+                status = raw.get("status") if isinstance(raw.get("status"), dict) else {}
+                if len(listed) == 1 and not status:              # one model, no router: /props is its own
+                    found = llamacpp_props(token, api_base)
+                elif status.get("value") == "loaded":            # a router's loaded model: asking loads nothing
+                    found = llamacpp_props(token, api_base, str(m.get("slug") or ""))
+                else:
+                    found = {}
+                if m["context_window"] is None:
+                    m["context_window"] = found.get("context_window")
+                if "reasoning_levels" in found:
+                    m["reasoning_levels"] = found["reasoning_levels"]
     with _settings_lock():
         known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries
         for m in models:
@@ -278,7 +289,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                 continue
             prev = known.get(m["slug"]) if isinstance(known.get(m["slug"]), dict) else {}
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
-                                                       "input_modalities", "llamacpp") if m.get(k) is not None}}
+                                                       "input_modalities", "llamacpp", "reasoning_levels")
+                                 if m.get(k) is not None}}
             if m.get("llamacpp") and m.get("context_window") is None:
                 merged.pop("context_window", None)      # what was cached before may be the trained size
             levels = [lv.get("effort") if isinstance(lv, dict) else lv
@@ -319,19 +331,38 @@ def llamacpp_launch_context(entry: dict[str, Any]) -> int | None:
     return ctx // slots if slots > 1 else ctx
 
 
-def llamacpp_context(token: str, api_base: str, model: str | None = None) -> int | None:
-    """The context a llama.cpp server runs a model with (its -c, per slot), from GET /props. Its model list only
-    has the size the model was trained for, which can be far larger than what the server holds."""
+def llamacpp_props(token: str, api_base: str, model: str | None = None) -> dict[str, Any]:
+    """What GET /props says about a model a llama.cpp server runs, each only when it says it: context_window, the
+    context it runs the model with (its -c, per slot; the model list only has the size the model was trained for),
+    and reasoning_levels, the efforts its chat template takes ([] for none). On a router, asking about a model that
+    is not loaded loads it."""
     url = api_base.rstrip("/").removesuffix("/v1") + "/props"
     if model:
         url += "?" + urllib.parse.urlencode({"model": model})
     try:
         props = auth.get_json(url, token, timeout=10)
-    except Exception:  # noqa: BLE001  (an older server, or a router whose model is not loaded: no window shown)
-        return None
-    settings = props.get("default_generation_settings") if isinstance(props, dict) else None
-    n_ctx = (settings or {}).get("n_ctx") if isinstance(settings, dict) else None
-    return int(n_ctx) if isinstance(n_ctx, int) and n_ctx > 0 else None
+    except Exception:  # noqa: BLE001  (an older server, or a router that cannot load it: nothing learnt)
+        return {}
+    props = props if isinstance(props, dict) else {}
+    found: dict[str, Any] = {}
+    settings = props.get("default_generation_settings")
+    n_ctx = settings.get("n_ctx") if isinstance(settings, dict) else None
+    if isinstance(n_ctx, int) and n_ctx > 0:
+        found["context_window"] = n_ctx
+    caps = props.get("chat_template_caps")
+    if isinstance(caps, dict) and "supports_reasoning_effort" in caps:     # an older server does not say
+        levels = caps.get("reasoning_effort_levels") if caps.get("supports_reasoning_effort") else []
+        if isinstance(levels, list) and all(isinstance(lv, str) for lv in levels):
+            found["reasoning_levels"] = levels
+    return found
+
+
+def learn_llamacpp(token: str, api_base: str, model: str, router: bool) -> dict[str, Any]:
+    """Ask a llama.cpp server about *model* (see llamacpp_props) and remember what it said in models.json."""
+    found = llamacpp_props(token, api_base, model if router else None)
+    if found:
+        remember_model(model, found)
+    return found
 
 
 def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:

@@ -370,12 +370,15 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     return interleaved or "openrouter.ai" in host, fill_empty
 
 
-def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
+def _chat_effort(effort: Any, host: str, slug: str, levels: Any = None) -> dict[str, Any]:
     """The effort in the service's field names, levels unchanged: OpenRouter's `reasoning`, else `reasoning_effort`
-    for the models that take it. `request_extra` overrides these fields."""
+    for the models that take it. *levels* is what the model's server listed (llama.cpp's /props): then those, and
+    only those, are sent, whatever the model is called. `request_extra` overrides these fields."""
     if not effort:
         return {}
     eff = str(effort)
+    if isinstance(levels, list):
+        return {"reasoning_effort": eff} if eff in levels else {}
     off = eff in ("none", "off")
     if "openrouter.ai" in host:
         return {"reasoning": {"effort": "none" if off else eff}}
@@ -557,7 +560,7 @@ class Chat:
         if cfg.get("max_output_tokens"):
             key = "max_completion_tokens" if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "max_tokens"
             body[key] = int(cfg["max_output_tokens"])
-        body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug))
+        body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug, cfg.get("reasoning_levels")))
         body.update(cfg.get("request_extra") or {})            # explicit user fields always win
         return body
 

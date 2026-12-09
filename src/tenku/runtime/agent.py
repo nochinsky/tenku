@@ -192,6 +192,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_cost_usd": None,
     "pricing_per_token": None,
     "context_window": None,
+    "reasoning_levels": None,
     "shell_environment_policy": None,
     "send_reasoning": "auto",
     "request_extra": None,
@@ -228,6 +229,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
                              "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
+        "reasoning_levels": "openai-chat: the efforts the model's server lists (llama.cpp's /props); only these are "
+                            "sent as reasoning_effort, for any model. null = not listed: decided by the model's name",
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",

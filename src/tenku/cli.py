@@ -155,12 +155,10 @@ def preset_extra(service: str | None, provider: str | None, choose: Chooser | No
     extra["model"] = model
     if session.model_info(model).get("llamacpp") and not session.model_info(model).get("context_window"):
         try:
-            window = work("Asking the server for the model's context",
-                          lambda: session.llamacpp_context(key, base, model if len(slugs) > 1 else None))
+            work("Asking the server for the model's context",
+                 lambda: session.learn_llamacpp(key, base, model, router=len(slugs) > 1))
         except Exception:  # noqa: BLE001  (the window is not shown; nothing else depends on it)
-            window = None
-        if window:
-            session.remember_model(model, {"context_window": window})
+            pass
     return extra, None
 
 

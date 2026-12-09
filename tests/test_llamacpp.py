@@ -1,7 +1,8 @@
 """A local llama.cpp server (`tenku login llamacpp`): where it is is asked first, then the model is picked from the
-ones it serves; each one's context is the one the server runs it with; no reasoning effort is sent or asked for, so
-the sampling and reasoning settings the server was started with apply. Both kinds of server are faked: one that
-serves one model, and a router (several models, loaded on demand) as llama.cpp's own answers show them."""
+ones it serves; each one's context is the one the server runs it with; the sampling settings the server was started
+with apply, and its reasoning effort until one of the efforts its /props lists is picked. Both kinds of server are
+faked: one that serves one model, and a router (several models, loaded on demand) as llama.cpp's own answers show
+them."""
 from __future__ import annotations
 
 import io
@@ -25,14 +26,15 @@ MODEL = "qwen4-35b"
 OTHER = "qwen4-35b-obliterated"
 
 
-def fake_llamacpp(windows=None, key=KEY, router=None):
+def fake_llamacpp(windows=None, key=KEY, router=None, levels=None):
     """GET /v1/models and GET /props as llama.cpp answers them. *windows* is {model: the --ctx-size it runs with}.
     One model: no launch arguments listed, /props says its n_ctx. Several (a router): each entry has the arguments
     it is started with and a context_length that is what the model was trained for, and /props for a model would
-    load it. The paths asked for are kept in .paths."""
+    load it. *levels*: the efforts /props lists for every model's chat template (None: an older server that does
+    not say). The paths asked for are kept in .paths."""
     windows = windows or {MODEL: 32768}
     router = len(windows) > 1 if router is None else router
-    paths, auth_headers = [], []
+    paths, auth_headers, state = [], [], {"levels": levels}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -59,11 +61,15 @@ def fake_llamacpp(windows=None, key=KEY, router=None):
             elif path == "/props":
                 model = dict(urllib.parse.parse_qsl(query)).get("model")
                 n_ctx = 0 if router and not model else windows[model or next(iter(windows))]
-                send_json(self, 200, {"default_generation_settings": {"n_ctx": n_ctx}})
+                props = {"default_generation_settings": {"n_ctx": n_ctx}}
+                if state["levels"] is not None:
+                    props["chat_template_caps"] = {"supports_reasoning_effort": bool(state["levels"]),
+                                                   "supports_tools": True, "reasoning_effort_levels": state["levels"]}
+                send_json(self, 200, props)
             else:
                 send_json(self, 404, {"error": {"message": "not found"}})
     server, url = serve(Handler)
-    server.paths, server.auth = paths, auth_headers
+    server.paths, server.auth, server.state = paths, auth_headers, state
     return server, url
 
 
@@ -97,7 +103,7 @@ def test_a_routers_context_is_its_launch_size_not_what_the_model_was_trained_for
         server.shutdown()
     assert said[-1] == "New sessions use llama.cpp." and session.read_settings()["model"] == OTHER
     assert session.context_window(MODEL) == 262144 and session.context_window(OTHER) == 131072   # not 1048576
-    assert not [p for p in server.paths if p.startswith("/props")]      # asking would load a model just for that
+    assert not [p for p in server.paths if p.endswith("=" + OTHER)]      # asking would load a model just for that
 
 
 def test_launch_arguments_share_the_context_among_parallel_slots():
@@ -305,3 +311,75 @@ def test_the_chatgpt_sign_in_never_reaches_a_llamacpp_server(isolated_home, monk
     finally:
         server.shutdown()
     assert server.auth and set(server.auth) == {f"Bearer {KEY}"}
+
+
+LEVELS = ["low", "high", "xhigh"]
+
+
+def test_the_efforts_a_server_lists_are_offered_and_sent(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 32768}, levels=LEVELS)
+    try:
+        login(monkeypatch, url)
+    finally:
+        server.shutdown()
+    assert session.model_info(MODEL)["reasoning_levels"] == LEVELS
+    cfg = session.new_config(tmp_path, interactive=True)
+    assert cfg["reasoning_effort"] is None and cfg["reasoning_levels"] == LEVELS    # the server's own until picked
+    assert ui.effort_levels(cfg) == tuple(LEVELS)
+    app = interactive(tmp_path)
+    asked = []
+    monkeypatch.setattr(app, "select", lambda title, rows, **kw: asked.append([r[0] for r in rows]) or 0)
+    app.command("/effort")
+    assert asked == [LEVELS + ["server"]] and app.agent.cfg["reasoning_effort"] == "low"
+    assert session.read_settings()["model_options"][MODEL]["reasoning_effort"] == "low"    # kept for the model
+
+
+@pytest.mark.parametrize("model, effort, levels, sent", [
+    ("gemma-5-27b", "low", LEVELS, "low"),           # the server's list counts, not the model's name
+    ("qwen4-35b", "medium", LEVELS, None),           # one it does not list is not sent (it would be refused)
+    ("qwen4-35b", "high", [], None),                 # a template without efforts
+    ("gemma-5-27b", "low", None, None),              # not listed (an older server): decided by the name
+    ("qwen4-35b", None, LEVELS, None),               # none picked: the server's default
+])
+def test_only_a_listed_effort_is_sent(tmp_path, model, effort, levels, sent):
+    srv = FakeChat([{"content": "hello"}])
+    try:
+        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model=model,
+                         reasoning_effort=effort, reasoning_levels=levels, pricing_per_token=None)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert srv.requests[0].get("reasoning_effort") == sent
+
+
+def test_switching_to_a_routers_model_asks_its_efforts(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 262144, OTHER: 131072}, levels=LEVELS)
+    try:
+        login(monkeypatch, url, choose=lambda slugs: MODEL)
+        assert "reasoning_levels" not in session.model_info(OTHER)          # not loaded: not asked at login
+        app = interactive(tmp_path)
+        asked = []
+        monkeypatch.setattr(app, "select", lambda title, rows, **kw: asked.append([r[0] for r in rows]) or 2)
+        monkeypatch.setattr(app, "wait", lambda label, work, tail=None: (True, work()))
+        app.command(f"/model {OTHER}")
+    finally:
+        server.shutdown()
+    assert server.paths[-1] == "/props?model=" + OTHER                    # it is used now: loading it is fine
+    assert asked == [LEVELS + ["server"]]
+    assert app.agent.cfg["reasoning_levels"] == LEVELS and app.agent.cfg["reasoning_effort"] == "xhigh"
+    assert app.agent.cfg["context_window"] == 131072
+    assert f"Model: {OTHER} · xhigh" in app.c.file.getvalue()
+
+
+def test_a_restarted_server_s_efforts_reach_a_session_when_it_starts(isolated_home, monkeypatch, tmp_path):
+    server, url = fake_llamacpp({MODEL: 32768})                         # an older server: no efforts listed
+    try:
+        login(monkeypatch, url)
+        app = started(monkeypatch, tmp_path)
+        assert app.agent.cfg["reasoning_levels"] is None and ui.effort_levels(app.agent.cfg) == ()
+        server.state["levels"] = LEVELS                                  # restarted after an update
+        app.refresh_models_later()
+    finally:
+        server.shutdown()
+    assert app.agent.cfg["reasoning_levels"] == LEVELS and ui.effort_levels(app.agent.cfg) == tuple(LEVELS)
+    assert json.loads((app.dir / "config.json").read_text())["reasoning_levels"] == LEVELS

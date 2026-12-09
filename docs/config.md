@@ -66,8 +66,11 @@ that model starts with. For providers with an effort field, Tenku sends the sele
 It does not upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a
 supported level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control, and are not asked about. For Chat Completions, `request_extra` remains an
-explicit wire override. A llama.cpp server (`tenku login llamacpp`) is never asked about either: it keeps the
-reasoning and sampling settings it was started with.
+explicit wire override. A llama.cpp server (`tenku login llamacpp`) is asked which efforts the model's chat template
+takes (`chat_template_caps` in its `/props`); only those are offered and sent, as `reasoning_effort`, whatever the
+model is called, and the session's `reasoning_levels` keeps the list. A server that lists none is not asked about,
+and until you pick one the server's own default applies (many templates default to `high`). Picking an effort can
+change the start of the prompt the template builds, so the server reads the whole conversation again once.
 
 ### Credentials
 

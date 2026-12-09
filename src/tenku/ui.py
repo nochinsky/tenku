@@ -205,11 +205,11 @@ def model_effort(cfg: dict[str, Any]) -> str:
 
 def effort_levels(cfg: dict[str, Any]) -> tuple[str, ...]:
     """The efforts worth asking about for the session's model: the ones that change what is sent. () when none do:
-    a llama.cpp server (its own settings apply) or a model without an effort control."""
+    a model without an effort control, or on a llama.cpp server that does not list any."""
     model = str(cfg.get("model") or "")
     known = session.model_info(model)
-    if known.get("llamacpp"):
-        return ()
+    if known.get("llamacpp"):                           # the ones its chat template takes, as its /props lists them
+        return tuple(str(lv) for lv in known.get("reasoning_levels") or ())
     if known.get("reasoning_levels"):                   # the service said which ones this model takes
         return tuple(str(lv) for lv in known["reasoning_levels"])
     provider = str(cfg.get("provider") or providers.RESPONSES)
@@ -1535,8 +1535,8 @@ class Interactive:
 
     def refresh_models_later(self) -> None:
         """Bring the session's context window up to date in the background: from the ChatGPT plan's model list
-        once a day, and from a llama.cpp server at every start, since the context it runs a model with is its
-        own setting and changes when it is restarted with another --ctx-size."""
+        once a day, and from a llama.cpp server at every start, since the context it runs a model with and the
+        efforts it takes are its own settings, which change when it is restarted with others."""
         cfg = dict(self.agent.cfg)
         model = str(cfg.get("model") or "")
 
@@ -1546,6 +1546,10 @@ class Interactive:
                     key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
                     session.refresh_models(key, str(cfg["api_base"]), providers.CHAT, timeout=cli.SERVER_TIMEOUT_S)
                     window = session.model_info(model).get("context_window")   # None: not known, not guessed
+                    levels = session.model_info(model).get("reasoning_levels")
+                    if levels is not None and levels != self.agent.cfg.get("reasoning_levels") \
+                            and self.agent.cfg.get("model") == model:
+                        self.set_session_config("reasoning_levels", levels)   # the server was restarted
                 elif plan_signs(cfg) and session.models_stale():    # the ChatGPT token goes to OpenAI only
                     session.refresh_models(auth.Store().access_token(), str(cfg["api_base"]))
                     window = session.context_window(model) or cfg.get("context_window")
@@ -1973,16 +1977,17 @@ class Interactive:
                            subtitle="The server has these models; /model switches between them later.")
         return slugs[pick] if pick is not None else None
 
-    def ask_llamacpp_window(self, model: str) -> None:
-        """A llama.cpp server with several models reports the context of the ones it has loaded: ask it about this
-        one, so the model is told its window."""
+    def ask_llamacpp(self, model: str) -> None:
+        """A llama.cpp server with several models reports the context and efforts of the ones it has loaded: ask it
+        about this one (loading it, as using it would), so the model is told its window and its efforts are offered."""
         cfg = self.agent.cfg
         key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
-        done, window = self.wait("Asking the server for the model's context",     # (it never raises)
-                                 lambda: session.llamacpp_context(key, str(cfg.get("api_base") or ""), model))
-        if done and window:
-            self.set_session_config("context_window", window)
-            session.remember_model(model, {"context_window": window})
+        done, found = self.wait("Asking the server about the model",     # (it never raises)
+                                lambda: session.learn_llamacpp(key, str(cfg.get("api_base") or ""), model, True))
+        if done and found.get("context_window"):
+            self.set_session_config("context_window", found["context_window"])
+        if done and "reasoning_levels" in found:
+            self.set_session_config("reasoning_levels", found["reasoning_levels"])
 
     def ask_effort(self, choices: tuple[str, ...]) -> None:
         """Pick the effort for the session's model. Nothing is preselected but what was picked for it before; with
@@ -2304,8 +2309,9 @@ class Interactive:
                     self.set_session_config(key, value)
                 self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
                 self.set_session_config("context_window", self.agent.cfg["context_window"])
-                if not self.agent.cfg.get("context_window") and session.model_info(arg).get("llamacpp"):
-                    self.ask_llamacpp_window(arg)
+                info = session.model_info(arg)
+                if info.get("llamacpp") and not (self.agent.cfg.get("context_window") and "reasoning_levels" in info):
+                    self.ask_llamacpp(arg)
                 levels = effort_levels(self.agent.cfg)      # a new model: its effort is asked, never assumed
                 if levels:
                     self.ask_effort(levels + ("server",))

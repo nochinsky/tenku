@@ -52,8 +52,9 @@ for the key it was started with (`--api-key`; any text if it has none), saved as
 server which models it serves (you pick one when there are several; `/model` switches later) and the context each
 runs with, which the model is told: a router's launch `--ctx-size` per `--parallel` slot, or `/props` on a server
 of one model, never the larger size the model was trained for. Start the server with `--jinja`, which tool calls
-need. Tenku sends no reasoning effort, temperature or sampling settings to it: the ones the server was started with
-apply, and no effort is asked for.
+need. Tenku sends no temperature or sampling settings to it: the ones the server was started with apply. Reasoning
+effort is the server's own default until you pick one; `/model` and `/effort` offer the efforts the server says the
+model's chat template takes (llama.cpp lists them in `/props`), and none when it lists none.
 
 There is no built-in reasoning effort. Until you pick one, none is sent and the provider's server uses its own
 default; the footer says `server effort`. Switching to a model with `/model` asks for its effort, offering only the
