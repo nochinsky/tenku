@@ -49,7 +49,7 @@ def _json(v: Any) -> str:
 
 
 def _sha(text: str | bytes) -> str:
-    return hashlib.sha256(text.encode("utf-8") if isinstance(text, str) else text).hexdigest()
+    return hashlib.sha256(text.encode("utf-8", errors="replace") if isinstance(text, str) else text).hexdigest()
 
 
 def mark_cache_points(items: list[Any], points: list[int] | None) -> list[Any]:
@@ -85,7 +85,7 @@ class Trace:
         text = _json(value)
         h = _sha(text)
         if h not in self.seen:
-            with open(self.blobs, "a", encoding="utf-8") as f:
+            with open(self.blobs, "a", encoding="utf-8", errors="replace") as f:
                 f.write(f'{{"h":"{h}","v":{text}}}\n')
             self.seen.add(h)
         return h
@@ -98,7 +98,7 @@ class Trace:
         while keep < min(len(hs), len(self.last)) and hs[keep] == self.last[keep]:
             keep += 1
         sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
-        raw = json.dumps(sent).encode("utf-8")
+        raw = json.dumps(sent).encode("utf-8", errors="replace")
         self.n += 1
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
                      "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
@@ -125,7 +125,7 @@ class Trace:
                      "after": after})
 
     def _write(self, rec: dict[str, Any]) -> None:
-        with open(self.requests, "a", encoding="utf-8") as f:
+        with open(self.requests, "a", encoding="utf-8", errors="replace") as f:
             f.write(_json(rec) + "\n")
 
 

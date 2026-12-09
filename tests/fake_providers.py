@@ -113,8 +113,9 @@ class FakeAnthropic(_Server):
 
 class FakeChat(_Server):
     """Each script entry is a dict {"content": str, "tool_calls": [(name, args[, extra])], "reasoning": str,
-    "reasoning_details": list, "timings": llama.cpp's timings}, ("error", status, payload), ("json", entry), or a
-    callable taking the request body."""
+    "reasoning_details": list, "timings": llama.cpp's timings, "progress": its prompt_progress objects, sent first},
+    ("error", status, payload), ("json", entry), or a callable taking the request body. Tool-call arguments given as
+    a string are sent as they are (a model's broken JSON)."""
 
     def __init__(self, script, usage=None):
         self.script = list(script)
@@ -143,7 +144,8 @@ class FakeChat(_Server):
                                          "choices": [{"index": 0, "message": msg, "finish_reason":
                                                       "tool_calls" if e.get("tool_calls") else "stop"}]})
                 return
-            chunks = []
+            chunks = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": None}}], "prompt_progress": p}
+                      for p in entry.get("progress") or []]
             if entry.get("reasoning"):
                 chunks.append({"choices": [{"index": 0, "delta": {"reasoning_content": entry["reasoning"]}}]})
             if entry.get("reasoning_details"):
@@ -153,7 +155,7 @@ class FakeChat(_Server):
             for n, t in enumerate(entry.get("tool_calls") or []):
                 name, args = t[0], t[1]
                 extra = t[2] if len(t) > 2 else {}
-                raw = json.dumps(args)
+                raw = args if isinstance(args, str) else json.dumps(args)
                 chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
                     {"index": n, "id": f"call_{k}_{n}", "type": "function",
                      "function": {"name": name, "arguments": raw[:5]}, **extra}]}}]})

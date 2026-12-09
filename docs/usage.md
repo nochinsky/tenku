@@ -56,6 +56,10 @@ need. Tenku sends no temperature or sampling settings to it: the ones the server
 effort is the server's own default until you pick one; `/model` and `/effort` offer the efforts the server says the
 model's chat template takes (llama.cpp lists them in `/props`), and none when it lists none.
 
+While a llama.cpp server reads a long prompt, the line above the input shows how far it is ("Reading the conversation
+· 45% of 23.4K tokens"); the server reports it as it goes (`return_progress`), which also keeps the connection from
+looking idle on a prompt that takes minutes.
+
 llama.cpp says how long each reply took. The footer shows the last reply's speed (`62 tok/s`), `/usage` how many
 tokens the server read and wrote over the session and how fast, and a line in the conversation says when a call
 missed the server's cache: when it read most of the conversation again, at least 4,096 tokens, taking 5 seconds or

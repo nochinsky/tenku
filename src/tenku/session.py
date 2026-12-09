@@ -163,10 +163,12 @@ def sync_connection(data: dict[str, Any]) -> None:
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults."""
     options = config.get("model_options") or {}
-    levels = model_info(model).get("reasoning_levels") if model_info(model).get("llamacpp") else None
+    local = bool(model_info(model).get("llamacpp"))
+    server = {"reasoning_levels": model_info(model).get("reasoning_levels") if local else None,
+              "server_progress": True if local else None}
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        return {"context_window": window or context_window(model), "reasoning_levels": levels}
+        return {"context_window": window or context_window(model), **server}
     defaults = config.get("model_defaults") or {}
     changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra")}
     changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
@@ -174,7 +176,7 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None or k == "reasoning_effort"})
     if not changed.get("context_window"):
         changed["context_window"] = context_window(model)
-    changed["reasoning_levels"] = levels
+    changed.update(server)
     return changed
 
 

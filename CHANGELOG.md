@@ -23,6 +23,18 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 - With Chat Completions (llama.cpp, vLLM, OpenRouter, Gemini), the system prompt shows the exact form of an image
   part, base64 data in `image_url.url`, which a local model would otherwise guess at.
 - An image the model adds that is a link rather than image data is shown as such, not as "0 KB".
+- A tool call whose arguments the model wrote badly (broken JSON, or not an object) blocked the session on
+  llama.cpp: it refuses every later request over that call (HTTP 500). Such a call is now kept with `{}` as its
+  arguments, its result says what the model sent, and a session already stuck on one is repaired.
+- A conversation larger than a llama.cpp server's context is said to be full ("the context no longer fits"), not
+  reported as an unknown error.
+- A request a local server cannot read (HTTP 500 with its reason) is no longer tried four more times first.
+- Text that is not valid Unicode (a file or folder name that is not UTF-8) in a message is sent with `?` in its
+  place: the request was refused, and writing the call trace failed.
+
+### Changed
+- llama.cpp: while the server reads a long prompt, the activity line shows its progress ("Reading the conversation
+  · 45% of 23.4K tokens") instead of waiting silently, and the connection no longer looks idle while it does.
 
 ## [0.5.0] - 2026-12-09
 

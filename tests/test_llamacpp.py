@@ -356,6 +356,7 @@ def test_the_efforts_a_server_lists_are_offered_and_sent(isolated_home, monkeypa
     assert session.model_info(MODEL)["reasoning_levels"] == LEVELS
     cfg = session.new_config(tmp_path, interactive=True)
     assert cfg["reasoning_effort"] is None and cfg["reasoning_levels"] == LEVELS    # the server's own until picked
+    assert cfg["server_progress"] is True                                         # its progress reading prompts
     assert ui.effort_levels(cfg) == tuple(LEVELS)
     app = interactive(tmp_path)
     asked = []

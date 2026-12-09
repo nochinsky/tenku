@@ -193,6 +193,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "pricing_per_token": None,
     "context_window": None,
     "reasoning_levels": None,
+    "server_progress": None,
     "shell_environment_policy": None,
     "send_reasoning": "auto",
     "request_extra": None,
@@ -229,6 +230,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
                              "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
+        "server_progress": "openai-chat: ask the server for its progress reading a long prompt (llama.cpp's "
+                           "return_progress), shown while it reads and keeping the connection alive; set for llama.cpp",
         "reasoning_levels": "openai-chat: the efforts the model's server lists (llama.cpp's /props); only these are "
                             "sent as reasoning_effort, for any model. null = not listed: decided by the model's name",
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
@@ -321,6 +324,12 @@ def image_mime(data: bytes) -> str:
     return ""
 
 
+def valid_text(text: str) -> str:
+    """*text* without lone surrogates (what Python makes of a file name or path that is not UTF-8), as "?": the APIs
+    refuse a request that has one, and the files Tenku writes cannot hold them."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def image_part(data: bytes) -> dict[str, Any] | None:
     """An input_image part for *data*, or None when it is not a png/jpeg/gif/webp image."""
     mime = image_mime(data)
@@ -334,6 +343,16 @@ REQUIRED_ARGS = {"bash": ("command",)}
 # The statuses with which an API refuses a request it cannot use, once retries are spent: after an edit of the
 # transcript that the API has not accepted yet, the edit is taken back.
 EDIT_REJECTED = (400, 422, 500)
+# A server refusing the conversation over a tool call's arguments that are not a JSON object (llama.cpp's own words,
+# and its chat templates').
+BAD_ARGUMENTS = re.compile(r"Failed to parse tool call arguments|Unexpected argument types", re.I)
+# A 500 that is a local server saying it could not read the request (llama.cpp, its chat templates): the same request
+# fails the same way, so it goes straight to the recoveries instead of being tried again.
+UNREADABLE_REQUEST = re.compile(BAD_ARGUMENTS.pattern + r"|Invalid base64 value|raise_exception|While executing \w+ "
+                                r"at line \d+", re.I)
+# A request larger than the model's window, as the APIs and local servers say it.
+CONTEXT_FULL = re.compile(r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
+                          r"exceeds the available context size|exceed_context_size_error", re.I)
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -344,7 +363,7 @@ UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|N
 def invalid_arguments(name: str | None, args: Any) -> str | None:
     """Why a tool call cannot run as given, or None. Streamed tool inputs can arrive truncated or mistyped."""
     if not isinstance(args, dict):
-        return f"{name}: arguments must be a JSON object; nothing was run"
+        return f"{name}: arguments must be a JSON object; nothing was run. Received: {json.dumps(args)[:500]}"
     missing = [k for k in REQUIRED_ARGS.get(str(name), ()) if not isinstance(args.get(k), str)]
     if missing:
         return f"{name}: missing or invalid argument(s) {', '.join(missing)}; nothing was run. Received: {json.dumps(args)[:500]}"
@@ -772,7 +791,7 @@ class Agent:
 
     def journal(self, kind: str, **fields: Any) -> None:
         rec = {"ts": round(now(), 3), "turn": self.meta["turn"], "kind": kind, **fields}
-        with open(self.log_dir / "journal.jsonl", "a", encoding="utf-8") as f:
+        with open(self.log_dir / "journal.jsonl", "a", encoding="utf-8", errors="replace") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def load_config(self) -> None:
@@ -1005,7 +1024,8 @@ class Agent:
                 return self._send_once(token, kind)
             except _providers.HTTPStatusError as exc:
                 err = ModelError(exc.status, exc.body)
-                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or attempt == limit:
+                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or attempt == limit \
+                        or (exc.status == 500 and UNREADABLE_REQUEST.search(exc.body)):
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 if not self._backoff(wait, f"HTTP {exc.status}", attempt, exc.status, error_detail(exc.body),
@@ -1380,7 +1400,7 @@ class Agent:
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`)."""
         self.load_transcript_if_edited(when="between turns")
-        self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
+        self.items.append(self.provider.user([{"type": "input_text", "text": valid_text(text)}]))
         self.journal("user", text=text, context_only=True)
         self.save_transcript()
 
@@ -1395,7 +1415,7 @@ class Agent:
             self.sync()
             self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
             self.flush_notes()
-            self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
+            self.items.append(self.provider.user([{"type": "input_text", "text": valid_text(text)}, *(images or [])]))
             self.journal("user", text=text, images=len(images or []))
             self.meta["status"] = "running"
             self.save_transcript()
@@ -1433,7 +1453,7 @@ class Agent:
             self.load_transcript_if_edited()
             self.flush_notes()
             for text, images in self.take_pending():
-                self.items.append(self.provider.user([{"type": "input_text", "text": text}, *images]))
+                self.items.append(self.provider.user([{"type": "input_text", "text": valid_text(text)}, *images]))
                 self.journal("user", text=text, queued=True, images=len(images))
                 self.observe("delivered", text=text, images=images)
             m["turn"] += 1
@@ -1444,6 +1464,13 @@ class Agent:
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
                     return "error", self.failure_text(exc)
+                # Before taking back an edit: the calls are what the server refused, edited or not.
+                repair = getattr(self.provider, "repair_arguments", None)
+                if exc.status in EDIT_REJECTED and BAD_ARGUMENTS.search(exc.body) and repair and repair(self.items):
+                    self.journal("arguments_repair", error=exc.body[:1500])
+                    self.save_transcript()
+                    self.save_meta()
+                    continue
                 # A local server answers 500 for a request it cannot read (llama.cpp: an image that is not base64).
                 if exc.status in EDIT_REJECTED and (self.state_dir / "transcript.last_good.json").exists() \
                         and self.edited_pending:
@@ -1484,9 +1511,7 @@ class Agent:
                 if exc.code == USAGE_LIMIT_CODE:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Tenku's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
-                if exc.code == "context_length_exceeded" or re.search(
-                        r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds",
-                        exc.body, re.I):
+                if exc.code == "context_length_exceeded" or CONTEXT_FULL.search(exc.body):
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
@@ -1531,7 +1556,9 @@ class Agent:
                 try:
                     args = json.loads(call.get("arguments") or "{}")
                 except json.JSONDecodeError as exc:
-                    args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
+                    raw = str(call.get("arguments"))
+                    args, result = {}, (f"{name}: arguments are not valid JSON ({exc}); nothing was run. Received: "
+                                        f"{raw[:500]}{'…' if len(raw) > 500 else ''}")
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
                 m["tool_calls"] += 1

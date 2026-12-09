@@ -604,6 +604,7 @@ class Renderer:
         self.retrying: str | None = None     # why the model call is being tried again, for the activity line
         self.retry_until = 0.0               # when it is tried again, for the line's countdown
         self.heard = False                   # a byte of this model call has come back
+        self.reading: dict[str, Any] | None = None   # the server's progress reading the prompt (llama.cpp)
         self.server = "the server"           # who is waited for, by its host name
         self.tool_file: str | None = None    # where the running command's output is being written
         self._tail: tuple[Any, list[str]] = (None, [])
@@ -626,6 +627,11 @@ class Renderer:
         if self.retrying:
             left = math.ceil(self.retry_until - time.time())
             return f"Retrying in {left}s · {self.retrying}" if left > 0 else f"Retrying now · {self.retrying}"
+        if self.reading and self.phase == "thinking" and not self.title:
+            total, cache, done = (int(self.reading.get(k) or 0) for k in ("total", "cache", "processed"))
+            if total > cache:
+                share = max(0, min(done - cache, total - cache)) / (total - cache)
+                return f"Reading the conversation · {share:.0%} of {kfmt(total - cache)} tokens"
         if self.phase == "thinking" and not self.heard and time.time() - self.phase_t0 > WAIT_NOTE_S:
             return f"Waiting for {self.server} to answer"
         return self.title or {"writing": "Writing"}.get(self.phase or "", "Thinking")
@@ -817,6 +823,7 @@ class Renderer:
             self.in_reply = False
             self.retrying, self.heard = None, False
             self.phase, self.phase_t0 = "thinking", time.time()
+            self.reading = None
             self.call_state = (self.logc.mark() if self.logc is not None else 0, self.printed, self.last_kind,
                                self.in_reply, self.stream_chars)
             self.spinner.start("thinking")
@@ -825,6 +832,7 @@ class Renderer:
         elif kind == "stream":
             self.retrying, self.heard = None, True
             event, d = data["event"], data["data"]
+            self.reading = d if event == "prompt.progress" else None
             if event == "response.output_text.delta":
                 self.settle()
                 self.stream_chars += len(d.get("delta", ""))
@@ -1589,6 +1597,8 @@ class Interactive:
                     key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
                     session.refresh_models(key, str(cfg["api_base"]), providers.CHAT, timeout=cli.SERVER_TIMEOUT_S)
                     window = session.model_info(model).get("context_window")   # None: not known, not guessed
+                    if not self.agent.cfg.get("server_progress") and self.agent.cfg.get("model") == model:
+                        self.set_session_config("server_progress", True)     # a session from before 0.6.0
                     levels = session.model_info(model).get("reasoning_levels")
                     if levels is not None and levels != self.agent.cfg.get("reasoning_levels") \
                             and self.agent.cfg.get("model") == model:

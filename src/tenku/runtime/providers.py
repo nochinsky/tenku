@@ -318,7 +318,10 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
     """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
     try:
         with net.SocketTracker(agent) as tracker, net.client(url, response_timeout(agent), tracker) as http:
-            with http.stream("POST", url, headers=headers, content=json.dumps(body).encode("utf-8")) as resp:
+            # UTF-8 as is, not \u escapes: a lone surrogate (a file name that is not UTF-8) becomes "?" here
+            # instead of an escape that makes a server refuse the whole request.
+            raw = json.dumps(body, ensure_ascii=False).encode("utf-8", errors="replace")
+            with http.stream("POST", url, headers=headers, content=raw) as resp:
                 if resp.status_code >= 400:
                     raise HTTPStatusError(resp.status_code, resp.read().decode("utf-8", "replace"),
                                           _retry_after(resp.headers))
@@ -368,6 +371,15 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     if setting in (False, "off", "false", "never"):
         return False, False
     return interleaved or "openrouter.ai" in host, fill_empty
+
+
+def _json_object(raw: Any) -> bool:
+    if raw in (None, ""):
+        return True                         # sent as {}
+    try:
+        return isinstance(json.loads(raw) if isinstance(raw, str) else raw, dict)
+    except (TypeError, ValueError):
+        return False
 
 
 def _chat_effort(effort: Any, host: str, slug: str, levels: Any = None) -> dict[str, Any]:
@@ -488,7 +500,24 @@ class Chat:
                 msg.pop(k, None)
         calls = [{"call_id": c.get("id"), "name": (c.get("function") or {}).get("name"),
                   "arguments": (c.get("function") or {}).get("arguments") or "{}"} for c in msg.get("tool_calls") or []]
+        if msg.get("tool_calls"):
+            msg["tool_calls"] = [{**c, "function": dict(c.get("function") or {})} for c in msg["tool_calls"]]
+            self.repair_arguments([msg])
         return [msg], calls, _text(msg.get("content"))
+
+    @staticmethod
+    def repair_arguments(items: list[dict[str, Any]]) -> int:
+        """Tool calls whose arguments are not a JSON object get {} in their place. A server that renders earlier
+        calls through the model's chat template (llama.cpp) parses them and refuses the whole conversation, every
+        request after, over one call the model wrote badly; the call's result says what it had sent."""
+        repaired = 0
+        for it in items:
+            for c in it.get("tool_calls") or [] if isinstance(it, dict) and it.get("role") == "assistant" else []:
+                fn = c.get("function") if isinstance(c, dict) else None
+                if isinstance(fn, dict) and not _json_object(fn.get("arguments")):
+                    fn["arguments"] = "{}"
+                    repaired += 1
+        return repaired
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
         answered = {i.get("tool_call_id") for i in items if i.get("role") == "tool"}
@@ -557,6 +586,8 @@ class Chat:
                                 "tools": self.tools(agent.tools), "stream": stream}
         if stream and not getattr(agent, "_no_stream_options", False):
             body["stream_options"] = {"include_usage": True}
+        if stream and cfg.get("server_progress"):
+            body["return_progress"] = True                    # llama.cpp: chunks while it reads the prompt
         if cfg.get("max_output_tokens"):
             key = "max_completion_tokens" if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "max_tokens"
             body[key] = int(cfg["max_output_tokens"])
@@ -663,6 +694,9 @@ class Chat:
             if chunk.get("usage"):
                 usage = chunk["usage"]
             timings = chunk.get("timings") or timings          # llama.cpp: with the last chunks
+            progress = chunk.get("prompt_progress")
+            if isinstance(progress, dict):
+                agent._on_stream("prompt.progress", {k: progress.get(k) for k in ("total", "cache", "processed")})
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
                 refused = refused or bool(delta.get("refusal"))
