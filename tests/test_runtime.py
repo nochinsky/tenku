@@ -1,7 +1,7 @@
-"""Offline tests for the runtime: a fake Responses API scripts the model; bash, files and the loop are real.
+"""Offline tests for the runtime: a fake Chat Completions server scripts the model; bash, files and the loop are real.
 
 The loop, the editable context, the runner and the tools:
-API key header, /v1 base URL, the templated transcript path and per-model pricing, and the model-facing harness
+API key header, /v1 base URL, the templated transcript path, and the model-facing harness
 (two tools, images through the transcript, tool errors returned, tool calls without a result repaired).
 """
 from __future__ import annotations
@@ -14,8 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import tenku
-from fakes import (FakeResponses, call, developer_texts, expected_prompt, load_runtime, make_session, meta, run_runner,
-                   say, transcript)
+from fakes import (CHAT_IMAGE_PART, FakeModel, call, chat_message, harness_notes, expected_prompt, load_runtime,
+                   make_session, meta, run_runner, say, sent_items, text_of, tool_outputs, transcript)
 
 
 def serve(handler_cls):
@@ -45,76 +45,67 @@ def test_truncate_middle_keeps_head_and_tail(tmp_path):
     assert mod.truncate_middle("short", 50, None) == "short"
 
 
-def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
-    srv = FakeResponses([
+def chat_reply(output, finish=None):
+    """A Chat Completions JSON answer for a script entry."""
+    msg = chat_message(output)
+    finish = finish or ("tool_calls" if msg.get("tool_calls") else "stop")
+    return {"id": "chat", "model": "fake", "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+            "choices": [{"index": 0, "message": msg, "finish_reason": finish}]}
+
+
+def test_loop_runs_bash_then_finishes(tmp_path):
+    srv = FakeModel([
         [say("Let me create the file."), call("bash", 1, command="echo hello > hello.txt && cat hello.txt && ls")],
         [say("hello.txt written")],
     ])
     try:
-        h = make_session(tmp_path, srv.url + "/v1")
+        h = make_session(tmp_path, srv.url)
         rc = load_runtime(h).Agent(h).run()
     finally:
         srv.close()
     assert rc == 0
     assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
-    assert srv.paths == ["/v1/responses", "/v1/responses"]
+    assert srv.paths == ["/v1/chat/completions", "/v1/chat/completions"]
     items = transcript(h)
-    kinds = [(i.get("type"), i.get("role")) for i in items]
-    assert kinds[0] == ("message", "user")
-    assert ("reasoning", None) in kinds and ("function_call", None) in kinds and ("function_call_output", None) in kinds
-    out = next(i for i in items if i.get("type") == "function_call_output")
-    assert "hello" in out["output"] and "[exit 0" in out["output"]
-    status = [t for t in developer_texts(items) if "[harness] turn 1" in t]
-    assert status and "context 1,000 tokens" in status[0] and "$0.0" in status[0]
+    assert [i["role"] for i in items[:3]] == ["user", "assistant", "tool"]
+    assert items[1]["content"] == "Let me create the file." and items[1]["tool_calls"][0]["id"] == "call_bash_1"
+    out = tool_outputs(items)[0]
+    assert "hello" in out and "[exit 0" in out
+    status = [t for t in harness_notes(items) if "[harness] turn 1" in t]
+    assert status and "context 1,000 tokens" in status[0] and "$" not in status[0]
+    assert status[0].startswith("[harness] turn 1 | context 1,000 tokens | total in 1,000 (cached 900) out 50 |")
     req2 = srv.requests[1]
-    assert any(i.get("type") == "reasoning" and i.get("encrypted_content") == "enc0" for i in req2["input"])
-    assert not [i for i in req2["input"] if "id" in i]                       # output items go back without their IDs
-    assert [i for i in transcript(h) if i.get("type") == "reasoning" and i.get("id")]   # the transcript keeps them
-    assert req2["instructions"] == expected_prompt(h)
-    assert req2["reasoning"] == {} and req2["store"] is False          # no effort picked: the API decides
+    assert req2["messages"][0] == {"role": "system", "content": expected_prompt(h)}
+    assert sent_items(req2)[:3] == items[:3]
+    assert "reasoning_effort" not in req2                               # no effort picked: the server decides
     m = meta(h)
     assert m["status"] == "done" and m["turn"] == 2 and m["model_calls"] == 2 and m["bash_calls"] == 1
     assert m["finish_summary"] == "hello.txt written" and (h / "log" / "result.md").exists()
-    assert m["version"] == tenku.__version__ and m["cost_known"] is True
-    assert m["cost_usd"] == pytest.approx(2 * ((100 * 1e-5 + 900 * 1e-6) + 50 * 5e-5) + 1e-5, rel=0.05)
+    assert m["version"] == tenku.__version__ and "cost_usd" not in m
 
 
 # ---- Tenku changes ----------------------------------------------------------------------------------------------- #
 def test_prompt_names_the_real_transcript_path(tmp_path):
-    srv = FakeResponses([[say("ok")]])
+    srv = FakeModel([[say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    sent = srv.requests[0]["instructions"]
+    sent = srv.requests[0]["messages"][0]["content"]
     assert "{transcript_path}" not in sent and "{image_part}" not in sent
     assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
-    assert (f"so you can stay more focused and do better work. To view an image, add it as an input_image part to "
+    assert (f"so you can stay more focused and do better work. To view an image, add it as {CHAT_IMAGE_PART} to "
             f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
-    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
+    assert [t["function"]["name"] for t in srv.requests[0]["tools"]] == ["bash"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
-
-
-def test_gateway_model_names_get_the_builtin_price(tmp_path):
-    mod = load_runtime(tmp_path / "s")
-    assert mod.base_model("gw-gpt-6-astra") == "gpt-6-astra"
-    assert mod.base_model("my-gateway-claude-opus-5-5") == "claude-opus-5-5"
-    assert mod.base_model("gpt-6.1-sol") == "gpt-6.1-sol" and mod.base_model("mystery") == "mystery"
-    srv = FakeResponses([[say("ok")]])
-    try:
-        h = make_session(tmp_path, srv.url, model="gw-gpt-6-astra", pricing_per_token=None)
-        assert load_runtime(h).Agent(h).run() == 0
-    finally:
-        srv.close()
-    assert meta(h)["cost_known"] is True and meta(h)["cost_usd"] > 0
 
 
 def test_api_key_is_sent_only_from_the_configured_variable(tmp_path, monkeypatch):
     monkeypatch.setenv("TENKU_TEST_KEY", "test-key-123")
-    srv = FakeResponses([[say("ok")]])
+    srv = FakeModel([[say("ok")]])
     try:
         h = make_session(tmp_path, srv.url, api_key_env="TENKU_TEST_KEY")
         assert load_runtime(h).Agent(h).run() == 0
@@ -124,7 +115,7 @@ def test_api_key_is_sent_only_from_the_configured_variable(tmp_path, monkeypatch
     assert "test-key-123" not in (h / "config.json").read_text()
     assert "test-key-123" not in (h / "transcript.json").read_text()
 
-    srv = FakeResponses([[say("ok")]])
+    srv = FakeModel([[say("ok")]])
     try:
         h2 = make_session(tmp_path / "second", srv.url)          # api_key_env: None
         assert load_runtime(h2).Agent(h2).run() == 0
@@ -133,31 +124,11 @@ def test_api_key_is_sent_only_from_the_configured_variable(tmp_path, monkeypatch
     assert "Authorization" not in srv.headers[0]
 
 
-def test_unknown_model_shows_no_cost_and_known_model_uses_builtin_price(tmp_path):
-    script = [[call("bash", 1, command="true")], [say("ok")]]
-    srv = FakeResponses(script)
-    try:
-        h = make_session(tmp_path, srv.url, pricing_per_token=None)       # model "fake": no built-in price
-        assert load_runtime(h).Agent(h).run() == 0
-    finally:
-        srv.close()
-    status = [t for t in developer_texts(transcript(h)) if "[harness] turn 1" in t][0]
-    assert "$" not in status and meta(h)["cost_known"] is False and meta(h)["cost_usd"] == 0
-
-    srv = FakeResponses(script)
-    try:
-        h2 = make_session(tmp_path / "second", srv.url, pricing_per_token=None, model="gpt-6-astra")
-        assert load_runtime(h2).Agent(h2).run() == 0
-    finally:
-        srv.close()
-    assert meta(h2)["cost_known"] is True and meta(h2)["cost_usd"] > 0
-
-
 # ---- editable context ------------------------------------------------------------------------------------------------ #
 def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_path):
     def compact_and_try_self_edit(body):
         # Keep the complete first stage; replace only the second stage with a summary.
-        keep = len(srv.requests[1]["input"])
+        keep = len(sent_items(srv.requests[1]))
         command = "\n".join([
             "python3 - <<'PY'",
             "import json, os",
@@ -165,7 +136,7 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
             "h = Path(os.environ['TENKU_SESSION'])",
             "p = h / 'transcript.json'",
             "t = json.loads(p.read_text())",
-            "summary = {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Stage two complete; hello.txt verified.'}]}",
+            "summary = {'role': 'assistant', 'content': 'Stage two complete; hello.txt verified.'}",
             f"t['items'] = t['items'][:{keep}] + [summary]",
             "p.write_text(json.dumps(t))",
             "(h / 'prompt.md').write_text('REPLACEMENT PROMPT')",
@@ -177,7 +148,7 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
         ])
         return [call("bash", 3, command=command)]
 
-    srv = FakeResponses([
+    srv = FakeModel([
         [call("bash", 1, command="echo hello > hello.txt && cat hello.txt")],
         [call("bash", 2, command="echo dispensable-stage-two-detail && test -s hello.txt")],
         compact_and_try_self_edit,
@@ -192,30 +163,28 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
 
     assert result.returncode == 0, result.stderr
     assert len(srv.requests) == 4
-    prefix = srv.requests[1]["input"]
-    sent = srv.requests[3]["input"]
+    prefix = sent_items(srv.requests[1])
+    sent = sent_items(srv.requests[3])
     assert sent[:len(prefix)] == prefix
-    assert sent[len(prefix)]["content"][0]["text"] == "Stage two complete; hello.txt verified."
-    assert not any(i.get("call_id") == "call_bash_2" for i in sent)
-    assert any(i.get("type") == "function_call_output" and i.get("call_id") == "call_bash_3" for i in sent)
-    assert {i["call_id"] for i in sent if i.get("type") == "function_call"} == {
-        i["call_id"] for i in sent if i.get("type") == "function_call_output"
-    }
+    assert sent[len(prefix)]["content"] == "Stage two complete; hello.txt verified."
+    calls = {c["id"] for i in sent if i.get("role") == "assistant" for c in i.get("tool_calls") or []}
+    answered = {i["tool_call_id"] for i in sent if i.get("role") == "tool"}
+    assert "call_bash_2" not in calls | answered and "call_bash_3" in answered and calls == answered
     for request in srv.requests:
-        assert request["instructions"] == approved_prompt
+        assert request["messages"][0]["content"] == approved_prompt
         assert request["model"] == "fake"
-        assert request["reasoning"] == {}
+        assert "reasoning_effort" not in request
     m = meta(h)
     assert m["status"] == "done"
     assert m["transcript_edits"] == 1 and m["model_calls"] == 4
-    assert m["cached_tokens"] == 3600 and m["cost_usd"] > 0
+    assert m["cached_tokens"] == 3600
     assert m["restarts"] == m["crashes"] == m["prompt_reloads"] == m["config_reloads"] == 0
     assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
     assert (h / "log" / "outputs" / "t002_c1.txt").read_text().count("dispensable-stage-two-detail") >= 1
 
 
 def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
-    srv = FakeResponses([
+    srv = FakeModel([
         [call("bash", 1, command="echo 'not json' > \"$TENKU_SESSION/transcript.json\"")],
         [say("ok")],
     ])
@@ -225,9 +194,9 @@ def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
     finally:
         srv.close()
     assert result.returncode == 0, result.stderr
-    sent = srv.requests[1]["input"]
-    assert sent[0] == srv.requests[0]["input"][0]
-    assert any("could not be loaded" in t for t in developer_texts(sent))
+    sent = sent_items(srv.requests[1])
+    assert sent[0] == sent_items(srv.requests[0])[0]
+    assert any("could not be loaded" in t for t in harness_notes(sent))
     assert meta(h)["status"] == "done"
 
 
@@ -239,7 +208,7 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path):
         "from pathlib import Path",
         "p = Path(os.environ['TENKU_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
-        "t['items'] = t['items'][:1] + [{'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'}]",
+        "t['items'] = t['items'][:1] + [{'role': 'tool', 'tool_call_id': 'orphan', 'content': 'invalid edit'}]",
         "p.write_text(json.dumps(t))",
         "PY",
     ])
@@ -251,13 +220,11 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(request)
-            if any(i.get("call_id") == "orphan" for i in request["input"]):
+            if any(i.get("tool_call_id") == "orphan" for i in request["messages"]):
                 reply(self, 400, {"error": {"message": "No matching tool call for orphan"}})
             else:
-                output = ([call("bash", 1, command=edit)] if len(requests) == 1 else
-                          [say("recovered")])
-                reply(self, 200, {"id": f"resp{len(requests)}", "status": "completed", "output": output,
-                                  "usage": {"input_tokens": 10, "output_tokens": 1}})
+                reply(self, 200, chat_reply([call("bash", 1, command=edit)] if len(requests) == 1 else
+                                            [say("recovered")]))
 
     server, url = serve(Handler)
     try:
@@ -268,9 +235,9 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path):
         server.server_close()
     assert result.returncode == 0, result.stderr
     assert len(requests) == 3
-    assert requests[2]["input"][0] == requests[0]["input"][0]
-    assert not any(i.get("call_id") == "orphan" for i in transcript(h))
-    assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
+    assert requests[2]["messages"][1] == requests[0]["messages"][1]
+    assert not any(i.get("tool_call_id") == "orphan" for i in transcript(h))
+    assert any("last accepted transcript was restored" in t for t in harness_notes(requests[2]["messages"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
 
 
@@ -283,42 +250,43 @@ IMAGE_INTO_TRANSCRIPT = "\n".join([
     "p = Path(os.environ['TENKU_SESSION']) / 'transcript.json'",
     "t = json.loads(p.read_text())",
     "data = base64.b64encode(Path('img.png').read_bytes()).decode()",
-    "t['items'].append({'type': 'message', 'role': 'user', 'content': [",
-    "    {'type': 'input_image', 'image_url': 'data:image/png;base64,' + data}]})",
+    "t['items'].append({'role': 'user', 'content': [",
+    "    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + data}}]})",
     "p.write_text(json.dumps(t))",
     "PY",
 ])
 
 
 def test_bash_timeout_kills_process_group(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="sleep 30; echo late", timeout_s=1)], [say("ok")]])
+    srv = FakeModel([[call("bash", 1, command="sleep 30; echo late", timeout_s=1)], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    outs = tool_outputs(transcript(h))
     assert "[killed after 1s timeout]" in outs[0]
 
 
 def test_the_model_views_an_image_by_adding_it_to_the_transcript(tmp_path):
     """No view_image tool: the model adds the image to transcript.json and the next request carries it."""
-    srv = FakeResponses([[call("bash", 1, command=IMAGE_INTO_TRANSCRIPT)], [say("seen")]])
+    srv = FakeModel([[call("bash", 1, command=IMAGE_INTO_TRANSCRIPT)], [say("seen")]])
     try:
         h = make_session(tmp_path, srv.url)
         (tmp_path / "work" / "img.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    parts = [c for i in srv.requests[1]["input"] if isinstance(i.get("content"), list) for c in i["content"]]
-    assert any(c.get("type") == "input_image" and c["image_url"].startswith("data:image/png;base64,") for c in parts)
+    parts = [c for i in sent_items(srv.requests[1]) if isinstance(i.get("content"), list) for c in i["content"]]
+    assert any(c.get("type") == "image_url" and c["image_url"]["url"].startswith("data:image/png;base64,")
+               for c in parts)
     assert meta(h)["transcript_edits"] == 1 and meta(h)["status"] == "done"
     edits = [json.loads(ln) for ln in (h / "log" / "journal.jsonl").read_text().splitlines() if '"transcript_edit"' in ln]
     assert [e["viewed"] for e in edits] == [[{"kb": 0, "w": 0, "h": 0}]]     # an image viewed, not a context edit
 
 
 def test_a_tool_that_raises_answers_the_model_instead_of_crashing(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="true"), call("bash", 2, command="true", timeout_s="soon")],
+    srv = FakeModel([[call("bash", 1, command="true"), call("bash", 2, command="true", timeout_s="soon")],
                          [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
@@ -329,13 +297,13 @@ def test_a_tool_that_raises_answers_the_model_instead_of_crashing(tmp_path):
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    outs = tool_outputs(transcript(h))
     assert outs[0].startswith("bash: the tool call failed (") and "timeout_s must be a number" in outs[1]
     assert meta(h)["status"] == "done" and meta(h)["crashes"] == 0
 
 
 def test_a_tool_call_left_without_a_result_is_repaired_on_resume(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="sleep 30", timeout_s=60)], [say("ok")]])
+    srv = FakeModel([[call("bash", 1, command="sleep 30", timeout_s=60)], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
         mod = load_runtime(h)
@@ -345,18 +313,18 @@ def test_a_tool_call_left_without_a_result_is_repaired_on_resume(tmp_path):
             agent.run()
         agent.save_transcript(good=False)                    # what main() saves after a crash
         agent.save_meta()
-        assert [i.get("type") for i in transcript(h)][-1] == "function_call"
+        assert transcript(h)[-1].get("tool_calls")
         assert mod.Agent(h).run() == 0
     finally:
         srv.close()
-    sent = srv.requests[1]["input"]
-    out = [i for i in sent if i.get("type") == "function_call_output"]
-    assert len(out) == 1 and out[0]["output"].startswith("[harness] this tool call has no result")
-    assert any("1 tool call(s) had no result" in t for t in developer_texts(sent))
+    sent = sent_items(srv.requests[1])
+    out = tool_outputs(sent)
+    assert len(out) == 1 and out[0].startswith("[harness] this tool call has no result")
+    assert any("1 tool call(s) had no result" in t for t in harness_notes(sent))
 
 
 def test_a_reply_without_a_tool_call_ends_a_headless_run(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="true")], [say("all done")], [say("never asked")]])
+    srv = FakeModel([[call("bash", 1, command="true")], [say("all done")], [say("never asked")]])
     try:
         h = make_session(tmp_path, srv.url)
         assert load_runtime(h).Agent(h).run() == 0
@@ -368,7 +336,7 @@ def test_a_reply_without_a_tool_call_ends_a_headless_run(tmp_path):
 
 def test_a_reply_cut_off_by_the_output_limit_does_not_end_the_run(tmp_path):
     """Cut off is not the model deciding it is done: it gets another call."""
-    answers = [("incomplete", "half a"), ("completed", "whole answer")]
+    answers = [("length", "half a"), ("stop", "whole answer")]
     hits = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -377,11 +345,9 @@ def test_a_reply_cut_off_by_the_output_limit_does_not_end_the_run(tmp_path):
 
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            status, text = answers[len(hits)]
+            finish, text = answers[len(hits)]
             hits.append(text)
-            reply(self, 200, {"id": f"r{len(hits)}", "status": status, "model": "fake", "output": [say(text)],
-                              "incomplete_details": {"reason": "max_output_tokens"} if status == "incomplete" else None,
-                              "usage": {"input_tokens": 10, "output_tokens": 1}})
+            reply(self, 200, chat_reply([say(text)], finish))
 
     server, url = serve(Handler)
     try:
@@ -395,13 +361,13 @@ def test_a_reply_cut_off_by_the_output_limit_does_not_end_the_run(tmp_path):
 
 
 def test_view_image_is_no_longer_a_tool(tmp_path):
-    srv = FakeResponses([[call("view_image", 1, path="img.png")], [say("ok")]])
+    srv = FakeModel([[call("view_image", 1, path="img.png")], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    outs = tool_outputs(transcript(h))
     assert outs[0] == "unknown tool view_image"
 
 
@@ -415,19 +381,16 @@ def test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run(tmp_pat
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-            has_image = any(c.get("type") == "input_image"
-                            for i in body["input"] if isinstance(i.get("content"), list) for c in i["content"])
+            has_image = any(c.get("type") == "image_url"
+                            for i in body["messages"] if isinstance(i.get("content"), list) for c in i["content"])
             if has_image:
                 state["rejected"] += 1
                 reply(self, 400, {"error": {"message": "The image data you provided does not represent a valid image.",
                                             "code": "invalid_value"}})
                 return
-            out = ([{"type": "function_call", "id": "fc1", "call_id": "c1", "name": "bash",
-                     "arguments": json.dumps({"command": IMAGE_INTO_TRANSCRIPT})}] if "asked" not in state else
-                   [say("recovered")])
+            out = [call("bash", 1, command=IMAGE_INTO_TRANSCRIPT)] if "asked" not in state else [say("recovered")]
             state["asked"] = True
-            reply(self, 200, {"id": "r", "status": "completed", "model": "fake", "output": out,
-                              "usage": {"input_tokens": 10, "output_tokens": 1}})
+            reply(self, 200, chat_reply(out))
 
     server, url = serve(Handler)
     try:
@@ -440,9 +403,8 @@ def test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run(tmp_pat
     assert state["rejected"] == 1
     items = transcript(h)
     assert not [c for i in items if isinstance(i.get("content"), list) for c in i["content"]
-                if c.get("type") == "input_image"]
-    assert any("rejected your edited transcript" in c.get("text", "")
-               for i in items if isinstance(i.get("content"), list) for c in i["content"])
+                if c.get("type") == "image_url"]
+    assert any("rejected your edited transcript" in text_of(i) for i in items)
     assert meta(h)["status"] == "done"
 
 

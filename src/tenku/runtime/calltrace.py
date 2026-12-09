@@ -176,7 +176,10 @@ class Reader:
         return _sha(json.dumps(self.body(n)).encode("utf-8")) == self.requests[n]["sha"]
 
     def output(self, n: int) -> list[Any] | None:
+        """What request n got back, as a list of items: a Chat Completions reply is one message, kept as it came."""
         for rec in self.responses.get(n, []):
             if rec.get("ok") and isinstance(rec.get("output"), list):
                 return [self.blobs[h] for h in rec["output"]]
+            if rec.get("ok") and isinstance(rec.get("output"), dict):
+                return [rec["output"]]
         return None

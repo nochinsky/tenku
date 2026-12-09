@@ -53,7 +53,7 @@ def test_the_footer_gives_its_bar_up_while_the_stage_plays():
     from prompt_toolkit.history import InMemoryHistory
     from prompt_toolkit.input import create_pipe_input
     from tenku import tui
-    host = SimpleNamespace(busy=False, palette=P, footer_parts=lambda: ("gpt-6.1-sol · high", 0.5, ""),
+    host = SimpleNamespace(busy=False, palette=P, footer_parts=lambda: ("qwen3-coder · high", 0.5, ""),
                            activity=lambda: [], interrupt=lambda: None, on_paste=lambda d: d, paste_image=lambda: None,
                            expand_last=lambda: None)
     with create_pipe_input() as inp:

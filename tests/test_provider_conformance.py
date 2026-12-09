@@ -1,4 +1,4 @@
-"""Golden real-format provider conformance fixtures: SSE edge cases, vendor quirks & future model generations."""
+"""Golden real-format Chat Completions fixtures: SSE edge cases, model quirks & future model generations."""
 from __future__ import annotations
 
 import io
@@ -10,12 +10,12 @@ import pytest
 from tenku.runtime import providers
 
 
-def _dummy_agent(model: str, api_base: str = "https://api.openai.com/v1", items: list | None = None,
+def _dummy_agent(model: str, api_base: str = "http://127.0.0.1:8080/v1", items: list | None = None,
                  effort: str = "high") -> SimpleNamespace:
     events: list[tuple[str, dict]] = []
     return SimpleNamespace(
         cfg={"model": model, "api_base": api_base, "reasoning_effort": effort, "stream": True,
-             "parallel_tool_calls": True, "send_reasoning": "auto"},
+             "send_reasoning": "auto"},
         prompt="You are a test agent.",
         items=items or [],
         tools=[{"type": "function", "name": "bash", "description": "run",
@@ -27,14 +27,10 @@ def _dummy_agent(model: str, api_base: str = "https://api.openai.com/v1", items:
     )
 
 
-def test_chat_stream_handles_split_tool_args_gemini_thought_sig_and_openrouter_cost():
+def test_chat_stream_handles_split_tool_args_and_keeps_a_servers_tool_call_fields():
     chunks = [
         b": keepalive comment\n",
         b"data: " + json.dumps({"choices": [{"delta": {"reasoning_content": "step 1 "}}]}).encode() + b"\n\n",
-        b"data: " + json.dumps({"choices": [{"delta": {"reasoning_details": [{"index": 0, "type": "reasoning.text",
-                                                                              "text": "partA"}]}}]}).encode() + b"\n\n",
-        b"data: " + json.dumps({"choices": [{"delta": {"reasoning_details": [{"index": 0, "type": "reasoning.text",
-                                                                              "text": "partB"}]}}]}).encode() + b"\n\n",
         b"data: " + json.dumps({"choices": [{"delta": {"tool_calls": [{
             "index": 0, "id": "call_gem_1", "type": "function",
             "function": {"name": "ba", "arguments": '{"com'},
@@ -44,25 +40,23 @@ def test_chat_stream_handles_split_tool_args_gemini_thought_sig_and_openrouter_c
             "index": 0, "function": {"name": "sh", "arguments": 'mand": "ls"}'},
         }]}, "finish_reason": "tool_calls"}]}).encode() + b"\n\n",
         b"data: " + json.dumps({"choices": [], "usage": {
-            "prompt_tokens": 1200, "completion_tokens": 45, "cost": 0.0042,
+            "prompt_tokens": 1200, "completion_tokens": 45,
             "prompt_tokens_details": {"cached_tokens": 900},
         }}).encode() + b"\n\n",
         b"data: [DONE]\n\n",
     ]
-    agent = _dummy_agent("google/gemini-4-neon", "https://openrouter.ai/api/v1")
+    agent = _dummy_agent("some-model")
     out = providers.Chat().read_stream(io.BytesIO(b"".join(chunks)), agent)
     msg = out["output"]
     assert msg["reasoning_content"] == "step 1 "
-    assert msg["reasoning_details"][0]["text"] == "partApartB"
     tc = msg["tool_calls"][0]
     assert tc["function"]["name"] == "bash" and tc["function"]["arguments"] == '{"command": "ls"}'
     assert tc["extra_content"]["google"]["thought_signature"] == "sig-xyz"
-    assert out["usage"]["input_tokens_details"]["cached_tokens"] == 900
-    assert out["usage"]["cost_usd"] == pytest.approx(0.0042)
+    assert out["usage"]["input_tokens_details"]["cached_tokens"] == 900 and "cost_usd" not in out["usage"]
 
 
 def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
-    agent = _dummy_agent("deepseek-v4-pro", "https://api.deepseek.com/v1")
+    agent = _dummy_agent("deepseek-v4-pro")
     with pytest.raises(providers.StreamFailure):
         providers.Chat().read_stream(io.BytesIO(b'data: {"error": {"code": "overloaded", "message": "busy"}}\n\n'),
                                      agent)
@@ -70,62 +64,10 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
-def _sse_lines(*events):
-    return io.BytesIO(b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events))
-
-
-def test_anthropic_stream_is_assembled_like_the_whole_message():
-    seen = []
-    agent = _dummy_agent("claude-opus-5-5", "https://api.anthropic.com")
-    agent._on_stream = lambda kind, data: seen.append(kind)
-    agent._check_cancel = lambda: None
-    msg = providers.Anthropic().read_stream(_sse_lines(
-        {"type": "ping"},                                                        # before the message: ignored
-        {"type": "message_start", "message": {"id": "m1", "model": "claude-opus-5-5", "content": [],
-                                              "stop_reason": None, "usage": {"input_tokens": 10, "output_tokens": 1,
-                                                                             "cache_read_input_tokens": 90}}},
-        {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
-        {"type": "content_block_stop", "index": 0},
-        {"type": "content_block_start", "index": 1, "content_block": {"type": "fallback", "to": {"model": "claude-x"}}},
-        {"type": "content_block_stop", "index": 1},
-        {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t1", "name": "bash",
-                                                                      "input": {}}},
-        {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '{"comm'}},
-        {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": 'and": "ls"}'}},
-        {"type": "content_block_stop", "index": 2},
-        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-         "usage": {"output_tokens": 42, "input_tokens": 12, "cache_read_input_tokens": None}},
-        {"type": "message_stop"}), agent)
-    assert msg["content"][0] == {"type": "thinking", "thinking": "hm", "signature": "sig"}
-    assert msg["content"][2]["input"] == {"command": "ls"}
-    assert msg["model"] == "claude-x"                                            # served by the fallback model
-    assert msg["stop_reason"] == "tool_use"
-    assert msg["usage"] == {"input_tokens": 12, "output_tokens": 42, "cache_read_input_tokens": 90}   # totals replace
-    assert seen[0] == "response.reasoning_summary_part.added" and seen[-1] == "response.completed"
-
-
-def test_anthropic_stream_raises_on_an_error_event_or_an_empty_stream():
-    agent = _dummy_agent("claude-opus-5-5", "https://api.anthropic.com")
-    agent._check_cancel, agent._on_stream = (lambda: None), (lambda kind, data: None)
-    with pytest.raises(providers.StreamFailure) as failed:
-        providers.Anthropic().read_stream(_sse_lines(
-            {"type": "message_start", "message": {"content": [], "usage": {}}},
-            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}), agent)
-    assert failed.value.code == "overloaded_error"
-    with pytest.raises(providers.StreamInterrupted):
-        providers.Anthropic().read_stream(_sse_lines({"type": "ping"}), agent)
-
-
 def test_future_model_generations_preserve_capabilities_without_hardcoded_bumps():
-    # Claude 6+ takes mid-conversation system messages
-    assert providers.takes_system("claude-opus-6") is True
-    assert providers.takes_system("my-gw-claude-sonnet-6-5") is True
-    assert providers.takes_system("claude-3-5-sonnet") is False
     # DeepSeek V5, Kimi K4, GLM-6, Qwen5, MiniMax M4 automatically get interleaved reasoning
     for slug in ("deepseek-v5-pro", "kimi-k4", "glm-6", "qwen5-max", "minimax-m4"):
-        send_r, _ = providers._chat_sends_reasoning("auto", "proxy.local", slug, [])
+        send_r, _ = providers._chat_sends_reasoning("auto", slug)
         assert send_r is True, f"expected interleaved reasoning for {slug}"
 
 
@@ -138,7 +80,7 @@ def test_mistral_normalizes_tool_ids_and_bridges_tool_to_user_turn():
         {"role": "tool", "tool_call_id": "call_very_long_responses_id|with|pipes_123456", "content": "ok"},
         {"role": "user", "content": "[harness] turn 1"},
     ]
-    agent = _dummy_agent("mistral-large-4", "https://api.mistral.ai/v1", items=items)
+    agent = _dummy_agent("mistral-large-4", items=items)
     body = providers.Chat().body(agent)
     msgs = body["messages"]
     tc_id = msgs[2]["tool_calls"][0]["id"]
@@ -148,51 +90,10 @@ def test_mistral_normalizes_tool_ids_and_bridges_tool_to_user_turn():
     assert msgs[4] == {"role": "assistant", "content": "Done."} and msgs[5]["role"] == "user"
 
 
-def test_anthropic_sendable_drops_unsigned_thinking_and_fixes_system_placement():
-    items = [
-        {"role": "user", "content": [{"type": "text", "text": "hello"}]},
-        {"role": "assistant", "content": [
-            {"type": "thinking", "thinking": "cut off mid-thought"},   # missing signature!
-            {"type": "text", "text": ""},                              # empty text!
-        ]},
-        {"role": "system", "content": "[harness] status"},             # followed by user -> must become user on wire
-        {"role": "user", "content": [{"type": "text", "text": "next"}]},
-    ]
-    agent = _dummy_agent("claude-opus-5-5", "https://api.anthropic.com", items=items)
-    params = providers.Anthropic().params(agent)
-    roles = [m["role"] for m in params["messages"]]
-    assert roles == ["user", "user", "user"]
-
-
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-@pytest.mark.parametrize("model", ["gpt-5.6-sol", "gpt-6-astra", "gw-gpt-6-astra"])
-def test_responses_preserves_the_selected_effort(effort, model):
-    body = providers.Responses().body(_dummy_agent(model, effort=effort), False)
-    assert body["reasoning"]["effort"] == effort
-
-
-@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2",
-                                   "gw-claude-opus-5-5"])
-def test_anthropic_preserves_the_selected_effort(effort, model):
-    params = providers.Anthropic().params(_dummy_agent(model, effort=effort))
-    assert params["output_config"]["effort"] == effort
-
-
-@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-@pytest.mark.parametrize("host, model", [
-    ("https://openrouter.ai/api/v1", "anthropic/claude-opus-5-5"),
-    ("https://openrouter.ai/api/v1", "deepseek/deepseek-v4-pro"),
-    ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-carbon"),
-    ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-neon"),
-    ("http://127.0.0.1:8000/v1", "qwen3.8-max"),
-    ("http://127.0.0.1:8000/v1", "gpt-6-astra"),
-    ("http://127.0.0.1:8000/v1", "gemini-3-pro"),
-])
-def test_chat_preserves_the_selected_effort(effort, host, model):
-    body = providers.Chat().body(_dummy_agent(model, host, effort=effort))
-    sent = body["reasoning"]["effort"] if "openrouter.ai" in host else body["reasoning_effort"]
-    assert sent == effort
+@pytest.mark.parametrize("model", ["qwen3.8-max", "qwen4-35b", "Qwen/Qwen3-Coder-30B", "gpt-oss-120b"])
+def test_chat_preserves_the_selected_effort(effort, model):
+    assert providers.Chat().body(_dummy_agent(model, effort=effort))["reasoning_effort"] == effort
 
 
 def test_chat_request_extra_remains_an_explicit_override():

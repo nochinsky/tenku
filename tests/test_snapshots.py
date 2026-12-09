@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from fakes import FakeResponses, call, developer_texts, say
+from fakes import FakeModel, call, harness_notes, say
 from repl_driver import Driver, wait_until
 from tenku import session
 from tenku.snapshots import Snapshots
@@ -98,7 +98,7 @@ def test_undo_command_in_the_repl_restores_files_and_tells_the_model(tmp_path):
     work = tmp_path / "project"
     work.mkdir()
     (work / "keep.txt").write_text("original")
-    srv = FakeResponses([[call("bash", 1, command="echo changed > keep.txt && echo new > added.txt")], [say("Done.")],
+    srv = FakeModel([[call("bash", 1, command="echo changed > keep.txt && echo new > added.txt")], [say("Done.")],
                          [say("Understood.")]])
     try:
         session.save_setting("api_base", srv.url)
@@ -116,7 +116,7 @@ def test_undo_command_in_the_repl_restores_files_and_tells_the_model(tmp_path):
         srv.close()
     assert (work / "keep.txt").read_text() == "original" and not (work / "added.txt").exists()
     assert re.search(r"remove \(added\) +added\.txt", drv.out) and re.search(r"restore +keep\.txt", drv.out)
-    notes = developer_texts(srv.requests[2]["input"])
+    notes = harness_notes(srv.requests[2]["messages"])
     assert any("the user undid the file changes" in t and "keep.txt" in t for t in notes)
 
 

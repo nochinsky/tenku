@@ -21,63 +21,24 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from tenku.runtime import auth, providers
-from tenku.runtime.agent import DEFAULT_CONFIG, base_model
+from tenku.runtime import auth
+from tenku.runtime.agent import DEFAULT_CONFIG
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
-DEFAULT_MODEL = "gpt-6.1-sol"
-DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None}
-DEFAULT_CATALOG_URL = "https://models.dev/api.json"
+DEFAULT_API_BASE = "http://127.0.0.1:8080/v1"          # llama.cpp's own address: what `tenku connect` offers
+DEFAULT_KEY_ENV = DEFAULT_CONFIG["api_key_env"]
 # Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
-USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
+USER_SETTINGS = ("model", "reasoning_effort", "api_base", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms",
                  "context_window", "max_output_tokens", "model_options")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "model_options")
+# Settings that belong to one server: switching servers keeps each one's (connections.py).
+SERVER_SETTINGS = ("model", "api_base", "api_key_env", "request_extra", "context_window",
+                   "max_output_tokens", "model_options")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
-# Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
-# Built-in service presets for `tenku login <service>` (label, provider, api_key_env, api_base, default_model).
-SERVICES: dict[str, dict[str, Any]] = {
-    "openai": {"label": "OpenAI", "provider": providers.RESPONSES, "api_key_env": "OPENAI_API_KEY"},
-    "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
-    "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
-                   "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
-    "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
-               "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "model": "gemini-4-neon"},
-    # The server's own sampling settings apply, and its reasoning effort until one it lists in /props is picked.
-    "llamacpp": {"label": "llama.cpp", "provider": providers.CHAT, "api_key_env": "LLAMACPP_API_KEY",
-                 "api_base": "http://127.0.0.1:8080/v1", "reasoning_effort": None, "ask_api_base": True},
-}
-# Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
-CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
-                   "gpt-6.1-sol": 500000, "gpt-6-astra": 272000, "gpt-6-sol": 272000, "gpt-6-luna": 272000,
-                   "gpt-5.6-sol": 272000, "gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000,
-                   # Anthropic documented model context windows, 2026-11
-                   "claude-fable-5-2": 1000000, "claude-fable-5-1": 1000000, "claude-fable-5": 1000000,
-                   "claude-opus-5-5": 1000000,
-                   "claude-opus-5": 1000000, "claude-opus-4-8": 1000000, "claude-opus-4-7": 1000000,
-                   "claude-opus-4-6": 1000000, "claude-sonnet-4-6": 1000000, "claude-sonnet-5-5": 1000000,
-                   "claude-sonnet-5": 1000000, "claude-haiku-5-5": 1000000, "claude-haiku-4-5": 200000,
-                   "claude-sonnet-4-5": 200000, "claude-opus-4-5": 200000,
-                   # Mainstream third-party models when GET /models omits a context window.
-                   "gemini-4-neon": 1048576, "gemini-4-hydrogen": 1048576, "gemini-4-carbon": 1048576,
-                   "gemini-4-argon": 1048576, "gemini-3.8-flash": 1048576, "gemini-3.1-pro-preview": 1048576,
-                   "gemini-2.5-pro": 1048576, "gemini-2.5-flash": 1048576,
-                   "deepseek-v4-pro": 1048576, "deepseek-v4.1-flash": 1048576, "deepseek-v4-flash": 1048576,
-                   "deepseek-chat": 128000, "deepseek-reasoner": 128000,
-                   "kimi-k3.1-pro": 1048576, "kimi-k3": 1048576, "kimi-k2.7-code": 262144, "kimi-k2.6": 262144,
-                   "qwen4-max": 1000000, "qwen3.8-max": 1000000, "qwen3.8-flash": 1000000,
-                   "glm-5.3": 1048576, "glm-5.3-flash": 1048576, "glm-5": 200000, "glm-4.7": 200000,
-                   "MiniMax-M3": 1000000, "MiniMax-M3.1-Flash": 1048576, "minimax-m3": 1000000,
-                   "minimax-m3.1-flash": 1048576, "mistral-large-4": 1048576, "mistral-large-4-0": 1048576,
-                   "devstral-2512": 262144, "gpt-oss-120b": 131072,
-                   "grok-4.7": 500000, "grok-4.6": 500000, "grok-4.5": 500000, "grok-4": 256000}
-MODELS_TTL_S = 24 * 3600
 
 
 def sessions_dir() -> Path:
@@ -149,7 +110,7 @@ def write_settings(data: dict[str, Any]) -> None:
     _atomic_write_json(settings_path(), data)
 
 
-CONNECTION_SETTINGS = ("provider", "reasoning_effort", *PROVIDER_SETTINGS)
+CONNECTION_SETTINGS = ("reasoning_effort", *SERVER_SETTINGS)
 
 
 def sync_connection(data: dict[str, Any]) -> None:
@@ -208,41 +169,24 @@ def same_connection(config: dict[str, Any], data: dict[str, Any]) -> bool:
     return identity(config) == identity(data)
 
 
-def set_default_provider(name: str, extra: dict[str, Any] | None = None) -> list[str]:
-    """Make *name* the provider of new sessions (with optional preset keys like api_base / api_key_env / model).
-    Prior connections are retained as profiles; removed active keys are returned for the CLI notice."""
+def set_server(extra: dict[str, Any]) -> list[str]:
+    """Make the server in *extra* (api_base, api_key_env, model, ...) the one new sessions use. The settings each
+    server had before are kept as a profile; the active settings it removed are returned for the notice."""
     from tenku import connections
     with _settings_lock():
         data = read_settings()
-        updated, dropped = connections.switch_provider(data, name, extra or {})
+        updated, dropped = connections.switch_server(data, extra)
         write_settings(updated)
         return dropped
 
 
-def credentials_problem(cfg: dict[str, Any]) -> str | None:
-    """Why a session with this config has nothing to sign its requests with, in words for the person. None when it
-    has, and for any service but the two public ones: a local server may need no key at all."""
-    name = str(cfg.get("provider") or providers.RESPONSES)
-    prov = providers.get(name)
-    mode = str(cfg.get("auth") or "auto")
-    env = str(cfg.get("api_key_env") or prov.api_key_env)
-    if mode == "none" or name == providers.CHAT:
+def setup_problem(cfg: dict[str, Any]) -> str | None:
+    """Why a session with this config cannot call a model yet, in words for the person; None when it can. A local
+    server needs no key, and one that serves a single model needs no model name either: only its address."""
+    if cfg.get("api_base"):
         return None
-    if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
-        return None
-    if name == providers.RESPONSES and mode in ("auto", "chatgpt") and auth.Store().has_login():
-        return None                         # (only OpenAI's own address gets the sign-in: agent.plan_signs)
-    if mode in ("auto", "api_key") and providers.api_key(env):
-        return None
-    if name == providers.ANTHROPIC:
-        return (f"No Anthropic API key. Save one with `tenku login anthropic`, or set {env}.\n"
-                "(Claude subscriptions cannot be used; Claude models need an API key.)")
-    if mode == "chatgpt":
-        return "Not signed in with ChatGPT. Run `tenku login`."
-    return ("Not signed in. One of these sets Tenku up:\n"
-            "  tenku login             sign in with ChatGPT (uses your Plus or Pro plan)\n"
-            f"  tenku login openai      save an OpenAI API key (or set {env})\n"
-            "  tenku login anthropic   save an Anthropic API key and use Claude models")
+    return ("No model server is set up yet. Start one (llama.cpp, vLLM, Ollama, ...), then run `tenku connect` to "
+            "give its address and pick a model.")
 
 
 def models_cache() -> dict[str, Any]:
@@ -253,54 +197,42 @@ def models_cache() -> dict[str, Any]:
         return {}
 
 
-def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
-                   timeout: float = 60) -> list[dict[str, Any]]:
-    """Fetch the model list with its metadata (context windows) and cache it in $TENKU_HOME/models.json."""
-    if provider == providers.ANTHROPIC:
-        models = [{"slug": m.get("id"), "display_name": m.get("display_name"), "context_window": m.get("max_input_tokens"),
-                   "visibility": "list"} for m in providers.anthropic_models(token, api_base)]
-    else:
-        data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
-        listed = [m for m in data.get("data") or [] if isinstance(m, dict)]
-        models = auth.plan_models(data) or [
-            {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
-             "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
-                                or m.get("input_token_limit") or (m.get("top_provider") or {}).get("context_length"))}
-            for m in listed
-        ]
-        for m, raw in zip(models, listed):
-            if raw.get("owned_by") == "llamacpp":
-                m["llamacpp"] = True
-                # its context_length is what the model was trained for, often far more than the server holds
-                m["context_window"] = llamacpp_launch_context(raw)
-                status = raw.get("status") if isinstance(raw.get("status"), dict) else {}
-                m["llamacpp_router"] = bool(status)     # a router lists each model's state; one model, none
-                if len(listed) == 1 and not status:              # one model, no router: /props is its own
-                    found = llamacpp_props(token, api_base)
-                elif status.get("value") == "loaded":            # a router's loaded model: asking loads nothing
-                    found = llamacpp_props(token, api_base, str(m.get("slug") or ""))
-                else:
-                    found = {}
-                if m["context_window"] is None:
-                    m["context_window"] = found.get("context_window")
-                if "reasoning_levels" in found:
-                    m["reasoning_levels"] = found["reasoning_levels"]
+def refresh_models(token: str, api_base: str, timeout: float = 60) -> list[dict[str, Any]]:
+    """Fetch the server's model list (GET /v1/models) with what it says about each model (context windows) and cache
+    it in $TENKU_HOME/models.json."""
+    data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
+    listed = [m for m in data.get("data") or [] if isinstance(m, dict)] if isinstance(data, dict) else []
+    models = [{"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
+               "context_window": m.get("context_window") or m.get("context_length") or m.get("max_model_len")}
+              for m in listed]
+    for m, raw in zip(models, listed):
+        if raw.get("owned_by") == "llamacpp":
+            m["llamacpp"] = True
+            # its context_length is what the model was trained for, often far more than the server holds
+            m["context_window"] = llamacpp_launch_context(raw)
+            status = raw.get("status") if isinstance(raw.get("status"), dict) else {}
+            m["llamacpp_router"] = bool(status)     # a router lists each model's state; one model, none
+            if len(listed) == 1 and not status:              # one model, no router: /props is its own
+                found = llamacpp_props(token, api_base)
+            elif status.get("value") == "loaded":            # a router's loaded model: asking loads nothing
+                found = llamacpp_props(token, api_base, str(m.get("slug") or ""))
+            else:
+                found = {}
+            if m["context_window"] is None:
+                m["context_window"] = found.get("context_window")
+            if "reasoning_levels" in found:
+                m["reasoning_levels"] = found["reasoning_levels"]
     with _settings_lock():
-        known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries
+        known = models_cache().get("models") or {}         # one cache for every server: keep the others' entries
         for m in models:
             if not m.get("slug"):
                 continue
             prev = known.get(m["slug"]) if isinstance(known.get(m["slug"]), dict) else {}
-            merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
-                                                       "input_modalities", "llamacpp", "llamacpp_router",
-                                                       "reasoning_levels")
+            merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "llamacpp",
+                                                       "llamacpp_router", "reasoning_levels")
                                  if m.get(k) is not None}}
             if m.get("llamacpp") and m.get("context_window") is None:
                 merged.pop("context_window", None)      # what was cached before may be the trained size
-            levels = [lv.get("effort") if isinstance(lv, dict) else lv
-                      for lv in m.get("supported_reasoning_levels") or []]
-            if levels and all(isinstance(lv, str) for lv in levels):
-                merged["reasoning_levels"] = levels             # the plan's list says which efforts a model takes
             known[m["slug"]] = merged
         cache = {"fetched": time.time(), "models": known}
         _atomic_write_json(auth.home() / "models.json", cache)
@@ -369,58 +301,6 @@ def learn_llamacpp(token: str, api_base: str, model: str, router: bool) -> dict[
     return found
 
 
-def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
-    """Sync model context windows and per-token pricing from an external JSON catalog (default: models.dev/api.json)
-    into models.json. Returns how many model entries were updated; returns 0 if catalog sync is disabled."""
-    settings = load_settings()
-    target = url if url is not None else settings.get("model_catalog_url", DEFAULT_CATALOG_URL)
-    if not target:
-        return 0
-    raw = auth.get_json(str(target), timeout=timeout)
-    if not isinstance(raw, dict):
-        return 0
-    updates: dict[str, dict[str, Any]] = {}
-    for prov in raw.values():
-        models = prov.get("models") if isinstance(prov, dict) else None
-        if not isinstance(models, dict):
-            continue
-        for slug, info in models.items():
-            if not isinstance(info, dict):
-                continue
-            entry: dict[str, Any] = {}
-            if info.get("name"):
-                entry["display_name"] = str(info["name"])
-            ctx = (info.get("limit") or {}).get("context") if isinstance(info.get("limit"), dict) else None
-            if isinstance(ctx, (int, float)) and ctx > 0:
-                entry["context_window"] = int(ctx)
-            cost = info.get("cost") if isinstance(info.get("cost"), dict) else None
-            if cost and isinstance(cost.get("input"), (int, float)) and isinstance(cost.get("output"), (int, float)):
-                inp = float(cost["input"]) / 1e6
-                out = float(cost["output"]) / 1e6
-                cr = float(cost.get("cache_read") if isinstance(cost.get("cache_read"), (int, float)) else 0.0) / 1e6
-                cw_raw = cost.get("cache_write")
-                cw = float(cw_raw) / 1e6 if isinstance(cw_raw, (int, float)) else inp
-                entry["pricing"] = {"input": inp, "cached_input": cr, "cache_write": cw, "output": out}
-            if entry:
-                for key in dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1])):
-                    updates[key] = entry
-    if not updates:
-        return 0
-    with _settings_lock():
-        cache = models_cache()
-        known = cache.get("models") if isinstance(cache.get("models"), dict) else {}
-        for slug, entry in updates.items():
-            prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
-            known[slug] = {**prev, **entry}
-        _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
-                                                          "models": known})
-    return len(updates)
-
-
-def models_stale() -> bool:
-    return time.time() - float(models_cache().get("fetched") or 0) > MODELS_TTL_S
-
-
 def remember_model(model: str, fields: dict[str, Any]) -> None:
     """Add what was learnt about *model* to models.json, beside what the model lists said."""
     with _settings_lock():
@@ -430,14 +310,10 @@ def remember_model(model: str, fields: dict[str, Any]) -> None:
         _atomic_write_json(auth.home() / "models.json", {**cache, "models": known})
 
 
-def saved_api_base(api_key_env: str) -> str | None:
-    """The address last set up for the service whose key is *api_key_env* (a local server's), if any."""
-    data = read_settings()
-    configs = [data] + [p.get("config") for p in (data.get("connections") or {}).values() if isinstance(p, dict)]
-    for config in configs:
-        if isinstance(config, dict) and config.get("api_key_env") == api_key_env and config.get("api_base"):
-            return str(config["api_base"])
-    return None
+def saved_api_base() -> str | None:
+    """The address of the server new sessions use, if one was set up."""
+    base = load_settings().get("api_base")
+    return str(base) if base else None
 
 
 def model_info(model: str) -> dict[str, Any]:
@@ -448,7 +324,7 @@ def model_info(model: str) -> dict[str, Any]:
 
 def save_model_effort(config: dict[str, Any], model: str, effort: str | None) -> None:
     """Remember the effort picked for *model* in this connection's model_options, so the next switch to it offers
-    it first and new sessions on it start with it. None: none is sent, the provider's server decides."""
+    it first and new sessions on it start with it. None: none is sent, the server decides."""
     with _settings_lock():
         data = read_settings()
         if not same_connection(config, data):
@@ -462,27 +338,19 @@ def save_model_effort(config: dict[str, Any], model: str, effort: str | None) ->
 
 
 def context_window(model: str) -> int | None:
-    cached = (models_cache().get("models") or {}).get(model) or {}
-    bm = base_model(model)
-    return (cached.get("context_window") or CONTEXT_WINDOWS.get(model)
-            or CONTEXT_WINDOWS.get(bm) or CONTEXT_WINDOWS.get(bm.lower()))
+    """The context the server said it runs *model* with (models.json), or None."""
+    return model_info(model).get("context_window")
 
 
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, then the overrides."""
     settings = load_settings()
-    name = (overrides or {}).get("provider") or settings.get("provider") or providers.RESPONSES
-    prov = providers.get(name)
-    config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
-                              "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"], "workdir": str(cwd),
-                              "auth": "auto",
-                              "api_key_env": prov.api_key_env, "retry_budget_s": RETRY_BUDGET_S}
-    if prov.api_base:
-        config["api_base"] = prov.api_base
-    same = (settings.get("provider") or providers.RESPONSES) == name
-    config.update({k: v for k, v in settings.items() if k in USER_SETTINGS and (same or k not in PROVIDER_SETTINGS)})
+    config: dict[str, Any] = {"model": None, "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"],
+                              "workdir": str(cwd), "api_base": None, "api_key_env": DEFAULT_KEY_ENV,
+                              "retry_budget_s": RETRY_BUDGET_S}
+    config.update({k: v for k, v in settings.items() if k in USER_SETTINGS})
     if interactive:
-        config.update(max_turns=None, reasoning_summary="auto")   # no turn cap: the person can interrupt any time
+        config.update(max_turns=None)       # no turn cap: the person can interrupt any time
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
                                 ("reasoning_effort", "context_window", "max_output_tokens", "request_extra")}
@@ -673,8 +541,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     except (FileNotFoundError, ValueError):
         pass
     out = [f"# {s.get('title') or d.name}", "",
-           f"Tenku session `{d.name}` · {s.get('cwd')} · {cfg.get('provider', 'openai-responses')} "
-           f"{cfg.get('model')} · started {s.get('created')}", ""]
+           f"Tenku session `{d.name}` · {s.get('cwd')} · {cfg.get('model')} · started {s.get('created')}", ""]
     fence = "````"
     from tenku import export
     known = export._known_calls(d)
@@ -730,8 +597,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     if m:
         cached = 100 * m.get("cached_tokens", 0) / m["input_tokens"] if m.get("input_tokens") else 0
         out += ["---", "", f"{m.get('model_calls', 0)} model calls · {m.get('tool_calls', 0)} tool calls · input "
-                f"{m.get('input_tokens', 0):,} tokens ({cached:.0f}% cached) · output {m.get('output_tokens', 0):,} · "
-                + (f"${m.get('cost_usd', 0):.2f} at API prices" if m.get("cost_known", True) else "cost unknown"), ""]
+                f"{m.get('input_tokens', 0):,} tokens ({cached:.0f}% cached) · output "
+                f"{m.get('output_tokens', 0):,}", ""]
     return "\n".join(out)
 
 

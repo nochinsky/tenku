@@ -14,7 +14,8 @@ from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
 
-from fakes import FakeResponses, call, developer_texts, load_runtime, make_session, say, transcript
+from fakes import (FakeModel, call, harness_notes, load_runtime, make_session, say, transcript, first_text,
+                   sent_items, text_of, tool_outputs, user_texts)
 from repl_driver import Driver, wait_until
 from tenku import cli, session, ui
 from tenku.runtime import agent as runtime
@@ -22,7 +23,7 @@ from tenku.runtime import agent as runtime
 
 # ---- turns ------------------------------------------------------------------------------------------------------------ #
 def test_a_reply_without_tools_ends_the_turn_and_the_next_message_continues(tmp_path):
-    srv = FakeResponses([[say("Hi! What should I do?")],
+    srv = FakeModel([[say("Hi! What should I do?")],
                          [call("bash", 2, command="echo hello > hello.txt")], [say("Created hello.txt.")]])
     try:
         h = make_session(tmp_path, srv.url, max_turns=None)
@@ -33,16 +34,16 @@ def test_a_reply_without_tools_ends_the_turn_and_the_next_message_continues(tmp_
     finally:
         srv.close()
     assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
-    users = [i for i in transcript(h) if i.get("role") == "user"]
-    assert [u["content"][0]["text"] for u in users] == ["hello", "create hello.txt"]
-    assert not any("no tool was called" in t for t in developer_texts(srv.requests[1]["input"]))
+    users = user_texts(transcript(h))
+    assert users == ["hello", "create hello.txt"]
+    assert not any("no tool was called" in t for t in harness_notes(srv.requests[1]["messages"]))
     assert json.loads((h / ".state" / "meta.json").read_text())["status"] == "idle"
 
 
 def test_a_session_open_in_two_processes_takes_up_the_others_turns_and_counts(tmp_path):
     # The terminal (/resume) and the browser on one session: each turn of one is in the other's next request, is not
     # reported as the person editing the context, and neither process writes its stale counts over the other's.
-    srv = FakeResponses([[say("Hi.")], [say("noted")], [say("BANANA")], [say("again")]])
+    srv = FakeModel([[say("Hi.")], [say("noted")], [say("BANANA")], [say("again")]])
     try:
         h = make_session(tmp_path, srv.url, max_turns=None)
         mod = load_runtime(h)
@@ -55,17 +56,17 @@ def test_a_session_open_in_two_processes_takes_up_the_others_turns_and_counts(tm
         assert term.submit("And now?") == ("replied", "again")
     finally:
         srv.close()
-    sent = json.dumps(srv.requests[2]["input"])
+    sent = json.dumps(srv.requests[2]["messages"])
     assert "Remember the word BANANA." in sent and "edited transcript.json" not in sent
     assert '"transcript_edit"' not in (h / "log" / "journal.jsonl").read_text()
     meta = json.loads((h / ".state" / "meta.json").read_text())
     assert meta["model_calls"] == 4
-    users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
+    users = user_texts(transcript(h))
     assert users == ["hello", "Remember the word BANANA.", "Which word?", "And now?"]
 
 
 def test_finish_is_not_a_tool_and_a_reply_ends_the_turn(tmp_path):
-    srv = FakeResponses([[call("finish", 1, summary="all done")], [say("all done")]])
+    srv = FakeModel([[call("finish", 1, summary="all done")], [say("all done")]])
     try:
         h = make_session(tmp_path, srv.url)
         agent = load_runtime(h).Agent(h)
@@ -73,13 +74,13 @@ def test_finish_is_not_a_tool_and_a_reply_ends_the_turn(tmp_path):
         assert agent.submit("go") == ("replied", "all done")
     finally:
         srv.close()
-    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
-    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    assert [t["function"]["name"] for t in srv.requests[0]["tools"]] == ["bash"]
+    outs = tool_outputs(transcript(h))
     assert outs == ["unknown tool finish"]
 
 
 def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo one"), call("bash", 2, command="echo two")], [say("ok")]])
+    srv = FakeModel([[call("bash", 1, command="echo one"), call("bash", 2, command="echo two")], [say("ok")]])
 
     def ctrl_c_on_second_tool(kind, data):
         if kind == "tool_start" and data["args"].get("command") == "echo two":
@@ -97,15 +98,15 @@ def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
         assert agent.submit("never mind") == ("replied", "ok")
     finally:
         srv.close()
-    sent = srv.requests[1]["input"]
-    calls = {i["call_id"] for i in sent if i.get("type") == "function_call"}
-    outputs = {i["call_id"]: i["output"] for i in sent if i.get("type") == "function_call_output"}
+    sent = sent_items(srv.requests[1])
+    calls = {c["id"] for i in sent if i.get("role") == "assistant" for c in i.get("tool_calls") or []}
+    outputs = {i["tool_call_id"]: i["content"] for i in sent if i.get("role") == "tool"}
     assert calls == set(outputs) and "interrupted by the user" in outputs["call_bash_2"]
-    assert any("interrupted your previous turn" in t for t in developer_texts(sent))
+    assert any("interrupted your previous turn" in t for t in harness_notes(sent))
 
 
 def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    srv = FakeModel([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:
         h = make_session(tmp_path, srv.url)
         agent = load_runtime(h).Agent(h)
@@ -121,10 +122,10 @@ def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
     assert not alive
 
 
-def test_reasoning_items_rejected_after_a_model_switch_are_dropped(tmp_path):
+def test_reasoning_a_server_rejects_is_dropped(tmp_path):
     from http.server import BaseHTTPRequestHandler
 
-    from fakes import send_json
+    from fakes import chat_message, send_json
     from test_runtime import serve
     requests = []
 
@@ -135,24 +136,24 @@ def test_reasoning_items_rejected_after_a_model_switch_are_dropped(tmp_path):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(body)
-            if any(i.get("type") == "reasoning" for i in body["input"]):
-                send_json(self, 400, {"error": {"message": "The encrypted content could not be verified.",
-                                                "param": "input", "code": "invalid_encrypted_content"}})
+            if any("reasoning_content" in i for i in body["messages"]):
+                send_json(self, 400, {"error": {"message": "reasoning_content is not supported by this template"}})
             else:
-                send_json(self, 200, {"id": "r", "status": "completed", "output": [say("fine")],
-                                      "usage": {"input_tokens": 10, "output_tokens": 1}})
+                choice = {"index": 0, "message": chat_message([say("fine")]), "finish_reason": "stop"}
+                send_json(self, 200, {"id": "r", "model": "fake", "choices": [choice],
+                                      "usage": {"prompt_tokens": 10, "completion_tokens": 1}})
 
     server, url = serve(Handler)
     try:
-        h = make_session(tmp_path, url, stream=False)
+        h = make_session(tmp_path, url, stream=False, send_reasoning=True)
         agent = load_runtime(h).Agent(h)
         agent.start()
-        agent.items.append({"type": "reasoning", "id": "rs_old", "summary": [], "encrypted_content": "from-another-model"})
+        agent.items.append({"role": "assistant", "content": "earlier", "reasoning_content": "from another model"})
         assert agent.submit("hi") == ("replied", "fine")
     finally:
         server.shutdown()
         server.server_close()
-    assert len(requests) == 2 and not any(i.get("type") == "reasoning" for i in transcript(h))
+    assert len(requests) == 2 and not any("reasoning_content" in i for i in transcript(h))
 
 
 def test_bash_tool_names_the_real_account(tmp_path):
@@ -165,12 +166,12 @@ def test_bash_tool_names_the_real_account(tmp_path):
 
 # ---- sessions --------------------------------------------------------------------------------------------------------- #
 def test_interactive_session_layout_and_user_settings(tmp_path):
-    session.save_setting("model", "gpt-6.1-sol")
+    session.save_setting("model", "qwen3-coder")
     session.save_setting("reasoning_effort", "medium")
     d = session.create(tmp_path, interactive=True)
     cfg = json.loads((d / "config.json").read_text())
-    assert cfg["workdir"] == str(tmp_path) and cfg["model"] == "gpt-6.1-sol" and cfg["reasoning_effort"] == "medium"
-    assert cfg["max_turns"] is None and cfg["reasoning_summary"] == "auto"
+    assert cfg["workdir"] == str(tmp_path) and cfg["model"] == "qwen3-coder" and cfg["reasoning_effort"] == "medium"
+    assert cfg["max_turns"] is None and "provider" not in cfg
     assert (d / "prompt.md").read_text() == session.PROMPT.read_text() + session.INTERACTIVE_NOTE
     headless = session.create(tmp_path, interactive=False)
     assert (headless / "prompt.md").read_text() == session.PROMPT.read_text()
@@ -195,7 +196,7 @@ def test_project_instructions_from_repo_root_down_to_cwd(tmp_path):
 
 
 def test_sessions_are_listed_per_directory_most_recent_first(tmp_path):
-    srv = FakeResponses([[say("one")], [say("two")]])
+    srv = FakeModel([[say("one")], [say("two")]])
     try:
         session.save_setting("api_base", srv.url)
         first = session.create(tmp_path, interactive=True)
@@ -269,7 +270,7 @@ def test_a_command_that_writes_a_file_is_not_summed_up_as_reading_it(command, ki
 
 # ---- REPL and CLI ------------------------------------------------------------------------------------------------------- #
 def test_repl_sends_a_message_with_context_runs_a_command_and_quits(tmp_path):
-    srv = FakeResponses([[say("Hello from the model.")]])
+    srv = FakeModel([[say("Hello from the model.")]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True)
@@ -281,15 +282,14 @@ def test_repl_sends_a_message_with_context_runs_a_command_and_quits(tmp_path):
     finally:
         srv.close()
     sent = srv.requests[0]
-    first = sent["input"][0]["content"][0]["text"]
+    first = first_text(sent)
     assert first.startswith("<context>\n<environment>") and first.endswith("</context>\n\nhello there")
-    assert sent["instructions"].endswith(session.INTERACTIVE_NOTE)       # the paper's prompt + one interactive note
-    assert sent["reasoning"]["summary"] == "auto"
+    assert sent["messages"][0]["content"].endswith(session.INTERACTIVE_NOTE)   # the paper's prompt + one note
     assert "Hello from the model." in drv.out and "Session saved" in drv.out
 
 
 def test_typing_while_the_model_works_is_delivered_at_its_next_step(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="sleep 1.5; echo slept")], [say("Checked both.")]])
+    srv = FakeModel([[call("bash", 1, command="sleep 1.5; echo slept")], [say("Checked both.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -302,17 +302,17 @@ def test_typing_while_the_model_works_is_delivered_at_its_next_step(tmp_path):
     finally:
         srv.close()
     assert len(srv.requests) == 2
-    second = srv.requests[1]["input"]
-    texts = [c.get("text", "") for i in second if i.get("role") == "user" for c in i["content"]]
+    second = sent_items(srv.requests[1])
+    texts = [text_of(i) for i in second if i.get("role") == "user"]
     assert texts[-1] == "also check b"
-    out_at = max(n for n, i in enumerate(second) if i.get("type") == "function_call_output")
+    out_at = max(n for n, i in enumerate(second) if i.get("role") == "tool")
     user_at = max(n for n, i in enumerate(second) if i.get("role") == "user")
     assert user_at > out_at and "Checked both." in drv.out
     assert drv.out.index("also check b") < drv.out.index("Checked both.")      # shown when the model received it
 
 
 def test_esc_stops_a_running_command_and_the_session_goes_on(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")], [say("Stopped, as you asked.")]])
+    srv = FakeModel([[call("bash", 1, command="echo $$ > pid; sleep 30")], [say("Stopped, as you asked.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -330,10 +330,10 @@ def test_esc_stops_a_running_command_and_the_session_goes_on(tmp_path):
         drv.quit()
     finally:
         srv.close()
-    sent = srv.requests[1]["input"]
-    outputs = [i["output"] for i in sent if i.get("type") == "function_call_output"]
+    sent = sent_items(srv.requests[1])
+    outputs = tool_outputs(sent)
     assert outputs == ["[interrupted by the user before this finished]"]
-    assert any("interrupted your previous turn" in t for t in developer_texts(sent))
+    assert any("interrupted your previous turn" in t for t in harness_notes(sent))
 
 
 def test_ctrl_c_cuts_a_model_response_that_is_still_streaming(tmp_path):
@@ -373,7 +373,7 @@ def test_ctrl_c_cuts_a_model_response_that_is_still_streaming(tmp_path):
 
 
 def test_print_mode_writes_the_summary_to_stdout(tmp_path, monkeypatch, capsys):
-    srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("said hi")]])
+    srv = FakeModel([[call("bash", 1, command="echo hi")], [say("said hi")]])
     try:
         session.save_setting("api_base", srv.url)
         monkeypatch.chdir(tmp_path)
@@ -383,7 +383,7 @@ def test_print_mode_writes_the_summary_to_stdout(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out == "said hi\n" and " ├─ $ echo hi" in captured.err
     assert srv.requests[0]["model"] == "test-model"
-    assert srv.requests[0]["input"][0]["content"][0]["text"].endswith("</context>\n\nsay hi\n")
+    assert first_text(srv.requests[0]).endswith("</context>\n\nsay hi\n")
 
 
 def test_replies_render_as_markdown_blocks():
@@ -405,7 +405,7 @@ def test_replies_render_as_markdown_blocks():
 def test_esc_esc_rewinds_the_conversation_and_the_files_to_before_a_message(tmp_path):
     """Esc Esc on an empty input lists your messages; going back before one restores the
     files and the conversation from it on, and puts the message back in the input."""
-    srv = FakeResponses([[say("one")], [call("bash", 1, command="echo hi > made.txt")], [say("two")]])
+    srv = FakeModel([[say("one")], [call("bash", 1, command="echo hi > made.txt")], [say("two")]])
     try:
         session.save_setting("api_base", srv.url)
         work = tmp_path / "work"                       # not the folder that holds the sessions

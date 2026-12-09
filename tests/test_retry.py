@@ -13,7 +13,7 @@ from fakes import load_runtime, make_session
 
 @pytest.fixture()
 def runner(tmp_path, monkeypatch):
-    mod = load_runtime(make_session(tmp_path, "https://example.invalid/v1", auth="none"))
+    mod = load_runtime(make_session(tmp_path, "https://example.invalid/v1"))
     agent = mod.Agent(tmp_path / "session")
     agent.start()
     agent.log_to_stderr = False
@@ -25,7 +25,7 @@ def runner(tmp_path, monkeypatch):
     def script(outcomes):
         sequence = iter(outcomes)
 
-        def send(agent, token, kind):
+        def send(agent, token):
             sends.append(list(agent.items))
             out = next(sequence)
             if callable(out):

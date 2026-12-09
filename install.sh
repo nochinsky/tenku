@@ -89,8 +89,7 @@ fi
 
 say ""
 say "Tenku $version is installed. Next:"
-say "  tenku login               sign in with ChatGPT (Plus or Pro)"
-say "  tenku login anthropic     or save an API key: also openai, openrouter, gemini"
-say "  tenku login llamacpp      or use a local llama.cpp server"
+say "  start a model server      llama.cpp, vLLM, Ollama or LM Studio"
+say "  tenku connect             give its address and pick a model"
 say "  cd your/project && tenku  then start a session in a project folder"
 say "Update later with: tenku update"

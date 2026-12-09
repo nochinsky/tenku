@@ -36,7 +36,7 @@ def pytest_runtest_makereport(item, call):
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
-    """Never read or write the real ~/.tenku (a real sign-in must not reach the fake servers)."""
+    """Never read or write the real ~/.tenku (a saved key must not reach the fake servers)."""
     home = tmp_path / "tenku-home"
     monkeypatch.setenv("TENKU_HOME", str(home))
     monkeypatch.delenv("TENKU_AUTH_BASE", raising=False)

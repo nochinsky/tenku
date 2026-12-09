@@ -2,8 +2,8 @@
 
 Everything the agent prints scrolls above. Below it, while the model works, the thread's live end: an activity line
 (what it is doing, for how long, what is queued); then the input between two rules; then either suggestions for `/`
-commands and `@` files, the shortcut list (`?`), or a footer with the model, the context bar and cost on the left and
-hints on the right.
+commands and `@` files, the shortcut list (`?`), or a footer with the model and hints on the left and the context
+bar and the server's speed on the right.
 When the model shrinks its context the bar moves up to a stage above the input, plays a slam there (meter.py) and
 moves back.
 """
@@ -1328,8 +1328,8 @@ class InputArea:
         return [("class:dim", "? for shortcuts")]
 
     def _footer(self) -> Fragments:
-        """The model and a hint on the left; context and cost on the right. A row too short for all of it first
-        shortens the bar, then gives things up in this order: the bar (a percentage stays), the cost, the hint, the
+        """The model and a hint on the left; context and the server's speed on the right. A row too short for all of
+        it first shortens the bar, then gives things up in this order: the bar (a percentage stays), the hint, the
         rest of the right side. Something just said (a flash) takes the hint's place and is never given up. While a
         slam plays the bar is up on the stage, so its place here stays empty."""
         width = self._width()
@@ -1337,31 +1337,28 @@ class InputArea:
         flash = time.time() < self.flash_until
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
-        pieces = [t for t in tail.split(" · ") if t]
-        cost = [t for t in pieces if "$" in t]
-        box = [t for t in pieces if "$" not in t]
+        box = [t for t in tail.split(" · ") if t]
         size = lambda frags: sum(get_cwidth(t) for _, t in frags)            # noqa: E731
         nominal = meter.bar_width(width, self.bar_kind) if level is not None else 0
 
-        def build(n: int, with_cost: bool, with_hint: bool, with_box: bool) -> tuple[Fragments, Fragments, int, str]:
+        def build(n: int, with_hint: bool, with_box: bool) -> tuple[Fragments, Fragments, int, str]:
             label = "context " if n else f"{round(level * 100)}% context" if level is not None else ""
             right: Fragments = [("class:dim", label)] if label else []
             if n:
                 cells = meter.footer(level or 0.0, n, self.host.palette, self.bar_kind)
                 right += [("", " " * len(cells))] if self.slam else [(c.style(), c.ch) for c in cells]
-            for text in (cost if with_cost else []) + (box if with_box else []):
+            for text in box if with_box else []:
                 right.append(("class:dim", ("   " if right else "") + text))
             right.append(("", "  "))
             left: Fragments = [("class:dim", "  " + model)] + ([("", "   ")] + hint if with_hint else [])
             return left, right, n, label
 
-        for bar, with_cost, with_hint, with_box in ((True, True, True, True), (False, True, True, True),
-                                                    (False, False, True, True), (False, False, flash, True),
-                                                    (False, False, flash, False)):
-            left, right, n, label = build(nominal if bar else 0, with_cost, with_hint, with_box)
+        for bar, with_hint, with_box in ((True, True, True), (False, True, True), (False, flash, True),
+                                         (False, flash, False)):
+            left, right, n, label = build(nominal if bar else 0, with_hint, with_box)
             over = size(left) + size(right) + 2 - width
             if over > 0 and n - over >= BAR_MIN:
-                left, right, n, label = build(n - over, with_cost, with_hint, with_box)
+                left, right, n, label = build(n - over, with_hint, with_box)
                 over = 0
             if over <= 0:
                 break
@@ -1587,16 +1584,16 @@ def confirm(question: str, *, style: Any, yes: str = "Yes", no: str = "No", inpu
 
 
 def secret(title: str, *, style: Any, subtitle: str = "", input: Any = None, output: Any = None,
-           log: ScreenLog | None = None) -> str | None:
+           log: ScreenLog | None = None, empty: str | None = None) -> str | None:
     """A line typed or pasted without being shown, a dot per character: Enter returns it, Esc gives it up (None).
     It is held in this one buffer only, which has no history and is gone when the question closes."""
-    return ask(title, style=style, subtitle=subtitle, input=input, output=output, log=log, hidden=True)
+    return ask(title, style=style, subtitle=subtitle, input=input, output=output, log=log, hidden=True, empty=empty)
 
 
 def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input: Any = None, output: Any = None,
-        log: ScreenLog | None = None, hidden: bool = False) -> str | None:
+        log: ScreenLog | None = None, hidden: bool = False, empty: str | None = None) -> str | None:
     """A line to type (*hidden*: shown as dots, its spaces dropped, as a key's are): Enter returns it, Esc gives it
-    up (None)."""
+    up (None). Enter on an empty line returns *empty*: None, as Esc, unless an empty answer means something."""
     buffer = Buffer(multiline=False, document=Document(default, len(default)))
 
     def head() -> Fragments:
@@ -1614,7 +1611,7 @@ def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input:
     @kb.add("enter")
     def _(event: Any) -> None:
         text = "".join(buffer.text.split()) if hidden else buffer.text.strip()
-        event.app.exit(result=text or None)
+        event.app.exit(result=text or empty)
 
     # eager: the line editor's Alt bindings made a lone Esc wait a second for the key after it
     @kb.add("escape", eager=True)

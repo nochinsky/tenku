@@ -1,1 +1,1 @@
-"""The agent itself: the loop (agent.py), the model APIs (providers.py), sign-in (auth.py) and the call trace."""
+"""The agent itself: the loop (agent.py), the model API (providers.py), saved API keys (auth.py) and the call trace."""

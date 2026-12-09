@@ -5,45 +5,27 @@ import json
 
 import pytest
 
-from fake_providers import FakeAnthropic, FakeChat, _Server, _sse, text, thinking, tool_use
-from fakes import FakeResponses, call, load_runtime, make_session, meta, say, send_json, transcript
+from fake_providers import FakeChat, _Server, _sse
+from fakes import load_runtime, make_session, meta, send_json, transcript
 
 
-@pytest.fixture(params=["chat-null", "chat-space", "chat-thinking", "chat-json", "responses-empty",
-                        "responses-space", "anthropic-empty", "anthropic-thinking"])
-def upstream(request, monkeypatch):
-    case = request.param
-    if case.startswith("chat"):
-        empty = {"chat-null": {}, "chat-space": {"content": " \n\t"},
-                 "chat-thinking": {"reasoning": "Still thinking."}, "chat-json": ("json", {})}[case]
-        return (FakeChat, empty, {"content": "Finished."}, {"tool_calls": [("bash", {"command": "echo checked"})]},
-                {"provider": "openai-chat", "model": "gw-gemini-4-carbon"}, "messages")
-    if case.startswith("responses"):
-        empty = [] if case == "responses-empty" else [say(" \n\t")]
-        return (FakeResponses, empty, [say("Finished.")], [call("bash", 1, command="echo checked")],
-                {"provider": "openai-responses"}, "input")
-    empty = [] if case == "anthropic-empty" else [thinking("Still thinking.", "sig")]
-    monkeypatch.setenv("FH_EMPTY_TEST_KEY", "test-key")
-    return (FakeAnthropic, empty, [text("Finished.")], [tool_use("bash", 1, command="echo checked")],
-            {"provider": "anthropic", "model": "claude-opus-5-5", "auth": "api_key",
-             "api_key_env": "FH_EMPTY_TEST_KEY"}, "messages")
+@pytest.fixture(params=["chat-null", "chat-space", "chat-thinking", "chat-json"])
+def upstream(request):
+    empty = {"chat-null": {}, "chat-space": {"content": " \n\t"},
+             "chat-thinking": {"reasoning": "Still thinking."}, "chat-json": ("json", {})}[request.param]
+    return (FakeChat, empty, {"content": "Finished."}, {"tool_calls": [("bash", {"command": "echo checked"})]},
+            {"model": "local-model"}, "messages")
 
 
 def agent_for(tmp_path, srv, config):
-    h = make_session(tmp_path, srv.url, **{"auth": "none", **config})
+    h = make_session(tmp_path, srv.url, **config)
     mod = load_runtime(h)
     mod.RETRY_DELAY_S = 0.01
     return h, mod.Agent(h)
 
 
 def context(request, key):
-    # Claude's cache breakpoints move after an accepted request, even when its conversation has not changed.
-    items = json.loads(json.dumps(request[key]))
-    for item in items:
-        if isinstance(item.get("content"), list):
-            for part in item["content"]:
-                part.pop("cache_control", None)
-    return items
+    return request[key]
 
 
 def test_empty_reply_after_a_tool_retries_the_same_context_and_keeps_usage(tmp_path, upstream):
@@ -91,7 +73,7 @@ def test_another_tool_resets_the_empty_reply_count(tmp_path):
     srv = FakeChat([{}, {}, {"tool_calls": [("bash", {"command": "echo checked"})]},
                     {}, {}, {"content": "Finished."}])
     try:
-        h, agent = agent_for(tmp_path, srv, {"provider": "openai-chat"})
+        h, agent = agent_for(tmp_path, srv, {})
         assert agent.run() == 0
     finally:
         srv.close()
@@ -99,28 +81,21 @@ def test_another_tool_resets_the_empty_reply_count(tmp_path):
     assert meta(h)["finish_summary"] == "Finished."
 
 
-@pytest.mark.parametrize("kind", ["responses", "chat-json", "chat-stream", "chat-filter-json", "chat-filter-stream"])
+@pytest.mark.parametrize("kind", ["chat-json", "chat-stream", "chat-filter-json", "chat-filter-stream"])
 def test_explicit_refusals_are_not_retried_as_empty_replies(tmp_path, kind):
-    if kind == "responses":
-        msg = say("")
-        msg["content"] = [{"type": "refusal", "refusal": "Declined."}]
-        srv = FakeResponses([[msg]])
-        config = {"provider": "openai-responses"}
-    else:
-        finish = "content_filter" if "filter" in kind else "stop"
-        delta = {} if "filter" in kind else {"refusal": "Declined."}
+    finish = "content_filter" if "filter" in kind else "stop"
+    delta = {} if "filter" in kind else {"refusal": "Declined."}
 
-        def respond(handler, k, body):
-            if kind.endswith("json"):
-                send_json(handler, 200, {"choices": [{"finish_reason": finish,
-                                                     "message": {"role": "assistant", "content": None, **delta}}]})
-            else:
-                _sse(handler, [(None, {"choices": [{"delta": delta, "finish_reason": finish}]}), (None, "[DONE]")])
+    def respond(handler, k, body):
+        if kind.endswith("json"):
+            send_json(handler, 200, {"choices": [{"finish_reason": finish,
+                                                 "message": {"role": "assistant", "content": None, **delta}}]})
+        else:
+            _sse(handler, [(None, {"choices": [{"delta": delta, "finish_reason": finish}]}), (None, "[DONE]")])
 
-        srv = _Server(respond)
-        config = {"provider": "openai-chat"}
+    srv = _Server(respond)
     try:
-        h, agent = agent_for(tmp_path, srv, config)
+        h, agent = agent_for(tmp_path, srv, {})
         agent.start()
         status, summary = agent.submit("check this")
     finally:

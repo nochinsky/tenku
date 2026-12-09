@@ -6,6 +6,24 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+### Changed
+- Tenku is now for local models only. It talks to one OpenAI-compatible Chat Completions server you run yourself
+  (llama.cpp, vLLM, Ollama, LM Studio, a gateway), and `tenku connect [ADDRESS]` (`/connect` in a session) sets it
+  up: its address, its key if it was started with one, and the model. A session started with nothing set up asks
+  the same questions before anything is sent.
+- A server's key is saved as `TENKU_API_KEY`; that variable in the environment comes first. A key saved under
+  another name keeps working for a server whose `api_key_env` names it.
+- `tenku models` lists what the server serves; `tenku status` shows the server, model and key without a request.
+- `reasoning_effort` is also sent to gpt-oss models when no list of efforts comes from the server.
+
+### Removed
+- Sign-in with ChatGPT, `tenku login` and `tenku logout` (`/login`, `/logout`), the OpenAI Responses and Anthropic
+  APIs, the OpenRouter and Gemini presets, `--provider` and `tenku models --sync`. A session made for one of those
+  APIs cannot be continued.
+- Costs and prices: the footer, `/usage`, `tenku stats`, exports and the model's status line show tokens only.
+  The `--json` stream's `result.usage` no longer has `cost_usd`, so its `schema` is now 2. `max_cost_usd`,
+  `pricing_per_token` and `model_catalog_url` are no longer read.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

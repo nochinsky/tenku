@@ -46,9 +46,9 @@ from . import auth as _auth
 from . import calltrace as _trace
 from . import providers as _providers
 from . import shellenv as _shellenv
-# Re-exported: the stream helpers live with the providers.
+# Re-exported: the stream helpers live with the provider.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
-iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
+iter_sse = _providers.iter_sse
 
 VERSION = "0.6.0"
 H = Path(os.environ.get("TENKU_SESSION", "/tenku"))
@@ -56,132 +56,20 @@ RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
 CONNECTION_RETRY_DELAY_S = 5.0
 NETWORK_ERRORS = (TimeoutError, ConnectionError, OSError)      # providers raise these (net.translate)
-# Error codes that retrying cannot fix (Sign in with ChatGPT errors-and-recovery, plus API quota exhaustion).
+# Error codes that retrying cannot fix (OpenAI-compatible servers and the gateways in front of them use these).
 NON_RETRYABLE_CODES = {
-    "subscription_sharing_usage_limit_exceeded", "subscription_sharing_user_not_eligible",
-    "subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported",
-    "subscription_sharing_invalid_user", "chatpass_v2_scope_not_authorized",
-    "chatpass_v2_invalid_authorization_context", "insufficient_quota",
-    "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached", "invalid_api_key",
-    "authentication_error", "permission_error", "invalid_request_error", "context_length_exceeded",
-    "model_not_found", "content_policy_violation",
+    "insufficient_quota", "quota_exceeded", "invalid_api_key", "authentication_error", "permission_error",
+    "invalid_request_error", "context_length_exceeded", "model_not_found", "content_policy_violation",
 }
-USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
-
-def _per_million(inp: float, cached: float, write: float, out: float) -> dict[str, float]:
-    return {"input": inp / 1e6, "cached_input": cached / 1e6, "cache_write": write / 1e6, "output": out / 1e6}
-
-
-# USD per token, the prices the model sees in its status line; unknown models show no cost rather than a wrong one.
-# Official standard rates (developers.openai.com/api/docs/pricing, read 2026-10-11): input, cached input, cache write,
-# output. A request with more than LONG_CONTEXT_ABOVE input tokens is billed entirely at its "long" rates.
-# Prices change: pricing_per_token in a session's config.json overrides this table.
-LONG_CONTEXT_ABOVE = 272_000
-PRICING: dict[str, dict[str, Any]] = {
-    "gpt-6.2-astra": {**_per_million(8, 0.40, 10, 40), "long": _per_million(16, 0.80, 20, 60)},
-    "gpt-6.2-sol": {**_per_million(2, 0.10, 2.50, 10), "long": _per_million(4, 0.20, 5, 15)},
-    "gpt-6.1-sol": {**_per_million(2, 0.10, 2.50, 10), "long": _per_million(4, 0.20, 5, 15)},
-    "gpt-6.1-terra": {**_per_million(1, 0.05, 1.25, 5), "long": _per_million(2, 0.10, 2.50, 7.50)},
-    "gpt-6-astra": {**_per_million(10, 1, 12.50, 50), "long": _per_million(20, 2, 25, 75)},
-    "gpt-6-sol": {**_per_million(2, 0.20, 2.50, 10), "long": _per_million(4, 0.40, 5, 15)},
-    "gpt-6-luna": {**_per_million(0.10, 0.01, 0.125, 0.50), "long": _per_million(0.20, 0.02, 0.25, 0.75)},
-    "gpt-5.6-sol": {**_per_million(4, 0.40, 5, 20), "long": _per_million(8, 0.80, 10, 30)},   # promotional price
-    "gpt-5.6-terra": {**_per_million(2, 0.20, 2.50, 12), "long": _per_million(4, 0.40, 5, 18)},
-    "gpt-5.6-luna": {**_per_million(0.20, 0.02, 0.25, 1.20), "long": _per_million(0.40, 0.04, 0.50, 1.80)},
-    # Anthropic list prices (read 2026-10-06): input, cache read, 5-minute cache write, output.
-    "claude-fable-5-2": _per_million(8, 0.20, 10, 40),
-    "claude-fable-5-1": _per_million(10, 0.25, 12.50, 50),
-    "claude-fable-5": _per_million(10, 1, 12.50, 50),
-    "claude-opus-5-5": _per_million(4, 0.20, 5, 20),
-    "claude-opus-5": _per_million(5, 0.50, 6.25, 25),
-    "claude-opus-4-8": _per_million(5, 0.50, 6.25, 25),
-    "claude-opus-4-7": _per_million(5, 0.50, 6.25, 25),
-    "claude-opus-4-6": _per_million(5, 0.50, 6.25, 25),
-    "claude-sonnet-4-6": _per_million(3, 0.30, 3.75, 15),
-    "claude-sonnet-5-5": _per_million(2, 0.20, 2.50, 10),
-    "claude-sonnet-5": _per_million(2, 0.20, 2.50, 10),
-    "claude-haiku-5-5": {**_per_million(0.10, 0.01, 0.125, 0.50), "long": _per_million(0.50, 0.05, 0.625, 2.50),
-                         "long_above": 100_000},
-    "claude-haiku-4-5": _per_million(1, 0.10, 1.25, 5),
-    "claude-sonnet-4-5": _per_million(3, 0.30, 3.75, 15),
-    "claude-opus-4-5": _per_million(5, 0.50, 6.25, 25),
-    # Gemini, and other models OpenRouter serves: input, cache read, cache write, output.
-    "gemini-4-neon": _per_million(3.00, 0.15, 3.00, 15.00),
-    "gemini-4-hydrogen": _per_million(1.50, 0.075, 1.50, 7.50),
-    "gemini-4-carbon": _per_million(2.00, 0.10, 2.00, 10.00),
-    "gemini-4-argon": _per_million(2.00, 0.10, 2.00, 10.00),
-    "gemini-2.5-pro": {**_per_million(1.25, 0.125, 1.25, 10), "long": _per_million(2.50, 0.25, 2.50, 15),
-                       "long_above": 200_000},
-    "gemini-2.5-flash": _per_million(0.30, 0.03, 0.30, 2.50),
-    "gemini-2.5-flash-lite": _per_million(0.10, 0.01, 0.10, 0.40),
-    "deepseek-v4-pro": _per_million(0.66, 0.022, 0.66, 1.98),
-    "deepseek-v4.1-flash": _per_million(0.15, 0.003, 0.15, 0.60),
-    "deepseek-v4-flash": _per_million(0.15, 0.003, 0.15, 0.60),
-    "deepseek-chat": _per_million(0.28, 0.028, 0.28, 0.42),
-    "deepseek-reasoner": _per_million(0.28, 0.028, 0.28, 0.42),
-    "kimi-k3.1-pro": _per_million(2.00, 0.20, 2.00, 10.00),
-    "kimi-k3": _per_million(2.00, 0.20, 3.00, 10.00),
-    "kimi-k2.7-code": _per_million(0.60, 0.10, 0.60, 3.50),
-    "kimi-k2.6": _per_million(0.60, 0.10, 0.60, 3.00),
-    "qwen3.8-max": _per_million(2.00, 0.25, 2.50, 6.00),
-    "qwen3.8-flash": _per_million(0.15, 0.016, 0.20, 0.47),
-    "glm-5.3": _per_million(1.40, 0.26, 1.40, 4.40),
-    "glm-5": _per_million(1.00, 0.20, 1.00, 3.20),
-    "glm-4.7": _per_million(0.60, 0.11, 0.60, 2.20),
-    "minimax-m3": {**_per_million(0.30, 0.06, 0.30, 1.20), "long": _per_million(0.60, 0.12, 0.60, 2.40),
-                   "long_above": 512_000},
-    "minimax-m3.1-flash": _per_million(0.15, 0.015, 0.15, 0.60),
-    "mistral-large-4": _per_million(0.70, 0.07, 0.70, 2.10),
-    "gpt-oss-120b": _per_million(0.15, 0.075, 0.15, 0.60),
-    "grok-4.7": {**_per_million(2.00, 0.50, 2.00, 6.00), "long": _per_million(4.00, 1.00, 4.00, 12.00),
-                 "long_above": 200_000},
-    "grok-4": _per_million(3.00, 0.75, 3.00, 15.00),
-}
-
-
-def cached_pricing(model: str) -> dict[str, Any] | None:
-    """Per-token pricing from models.json (populated by `tenku models --sync`), when not in PRICING."""
-    try:
-        data = json.loads((_auth.home() / "models.json").read_text(encoding="utf-8"))
-        models = data.get("models") if isinstance(data, dict) else None
-        if not isinstance(models, dict):
-            return None
-        bm = base_model(model)
-        for key in (model, bm, bm.lower()):
-            entry = models.get(key)
-            if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                return entry["pricing"]
-    except (OSError, ValueError):
-        pass
-    return None
-
-
-def base_model(model: Any) -> str:
-    """The model's own name without a provider prefix, for the built-in tables: openai/gpt-6-astra -> gpt-6-astra,
-    anthropic/claude-opus-5-5 -> claude-opus-5-5, google/gemini-3-pro:free -> gemini-3-pro."""
-    name = str(model or "").split("@", 1)[0]
-    slug = name.rsplit("/", 1)[-1].split(":", 1)[0]
-    low = slug.lower()
-    if low in PRICING:
-        return low
-    for fam in ("claude-", "gemini-", "deepseek-", "kimi-", "qwen", "glm-", "minimax-", "grok-"):
-        i = low.find(fam)
-        if i >= 0:
-            return low[i:]
-    return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "model": "gpt-6-astra",
-    "api_base": "https://api.openai.com/v1",
-    "provider": "openai-responses",
-    "api_key_env": "OPENAI_API_KEY",
-    "auth": "auto",
+    "model": None,
+    "api_base": None,
+    "provider": "openai-chat",
+    "api_key_env": "TENKU_API_KEY",
     "stream": True,
-    "prompt_cache_key": True,
     "reasoning_effort": None,
-    "reasoning_summary": None,
     "max_output_tokens": None,
-    "parallel_tool_calls": True,
     "keep_reasoning_items": True,
     "workdir": "/app",
     "bash_timeout_s": 120,
@@ -189,8 +77,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "image_max_bytes": 4000000,
     "status_line": True,
     "max_turns": 1000,
-    "max_cost_usd": None,
-    "pricing_per_token": None,
     "context_window": None,
     "reasoning_levels": None,
     "server_progress": None,
@@ -203,41 +89,33 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "unbounded_connection_retries": True,
     "stream_idle_timeout_ms": 300000,
     "_doc": {
-        "model": "logical model name sent to the API (the proxy at api_base maps it to deployments)",
-        "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
-        "provider": "openai-responses | anthropic | openai-chat: the API, and the native format of transcript.json",
-        "api_key_env": "environment variable holding the API key; unset = no key (e.g. behind a proxy)",
-        "auth": "auto | chatgpt | api_key | none: auto uses the ChatGPT sign-in (`tenku login`) when there is one, "
-                "otherwise the API key from api_key_env, otherwise no Authorization header",
-        "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
-        "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
-                            "every turn of the session to the same prompt cache",
-        "reasoning_effort": "low | medium | high | xhigh | max: reasoning effort of every model call; null = none "
-                            "sent, the provider's server decides",
-        "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
+        "model": "model name sent to the server, which picks it by this name; null = none sent, the server's own",
+        "api_base": "the model server's OpenAI-compatible base URL including /v1 (`tenku connect` sets it); "
+                    "POST {api_base}/chat/completions",
+        "provider": "openai-chat: the API (Chat Completions, the only one), and the format of transcript.json",
+        "api_key_env": "environment variable holding the server's API key (else the key `tenku connect` saved under "
+                       "that name); none = no Authorization header",
+        "stream": "stream responses as server-sent events",
+        "reasoning_effort": "low | medium | high | ...: reasoning effort of every model call; null = none sent, the "
+                            "server decides",
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
-        "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
-        "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
+        "keep_reasoning_items": "keep the model's reasoning in the transcript (reasoning_content)",
         "workdir": "cwd of bash and the base for relative paths",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
-        "status_line": "append a one-line status (turn, context size, tokens, cost, elapsed) after every turn",
+        "status_line": "append a one-line status (turn, context size, tokens, elapsed) after every turn",
         "max_turns": "the loop stops after this many turns",
-        "max_cost_usd": "the loop stops when the accumulated cost exceeds this; null = unlimited",
-        "pricing_per_token": "USD per token used for the cost shown to you: input, cached_input, output and optionally "
-                             "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
-                             "prefix such as gw- is ignored), or no cost shown when the model is unknown",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
-        "server_progress": "openai-chat: ask the server for its progress reading a long prompt (llama.cpp's "
+        "server_progress": "ask the server for its progress reading a long prompt (llama.cpp's "
                            "return_progress), shown while it reads and keeping the connection alive; set for llama.cpp",
-        "reasoning_levels": "openai-chat: the efforts the model's server lists (llama.cpp's /props); only these are "
+        "reasoning_levels": "the efforts the model's server lists (llama.cpp's /props); only these are "
                             "sent as reasoning_effort, for any model. null = not listed: decided by the model's name",
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
-        "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
-        "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
+        "send_reasoning": "auto | true | false: send earlier reasoning back where the model expects it",
+        "request_extra": "extra request fields for the server, e.g. {\"temperature\": 0.6, \"top_k\": 20}",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
         "request_max_retries": "HTTP request retries (0-100, default 4)",
@@ -552,8 +430,8 @@ def refused_here(exc: BaseException, api_base: Any) -> bool:
 
 
 def error_detail(body: str) -> str:
-    """The message inside a service's error body: {"error": {"message"}} (OpenAI, Anthropic, most gateways), a list
-    of those (Google), {"message"} or {"detail"}; an HTML page by its title; anything else as it came, cut short."""
+    """The message inside a server's error body: {"error": {"message"}} (OpenAI-compatible servers, most gateways), a
+    list of those, {"message"} or {"detail"}; an HTML page by its title; anything else as it came, cut short."""
     text = (body or "").strip()
     try:
         data = json.loads(text)
@@ -617,24 +495,6 @@ class SessionBusy(RuntimeError):
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
-def plan_signs(cfg: dict[str, Any]) -> bool:
-    """Whether the ChatGPT sign-in signs this config's calls. Only OpenAI's own address gets it, and not when the
-    config names a key of its own (`--api-key-env`): a gateway or a local server set as api_base must never be sent
-    the person's ChatGPT token. auth "chatgpt" asks for it outright."""
-    if str(cfg.get("provider") or _providers.RESPONSES) != _providers.RESPONSES:
-        return False
-    mode = str(cfg.get("auth") or "auto")
-    if mode != "auto":
-        return mode == "chatgpt"
-    default = _providers.get(_providers.RESPONSES)
-    if str(cfg.get("api_base") or default.api_base).rstrip("/") != default.api_base.rstrip("/"):
-        return False
-    env = cfg.get("api_key_env")
-    if env and env != default.api_key_env and _providers.api_key(str(env)):
-        return False
-    return _auth.Store().has_login()
-
-
 class Agent:
     def __init__(self, root: Path = H) -> None:
         self.h = root
@@ -655,12 +515,11 @@ class Agent:
         self.meta: dict[str, Any] = {
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
-            "cost_usd": 0.0,
             "last_context_tokens": 0, "model_latency_s": 0.0, "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
-            "src_hash": "", "transcript_sha": "", "version": VERSION, "cost_known": True,
-            "session_id": uuid.uuid4().hex, "auth": None,
+            "src_hash": "", "transcript_sha": "", "version": VERSION,
+            "session_id": uuid.uuid4().hex,
         }
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
         self._pending_summaries: list[str] = []
@@ -675,12 +534,11 @@ class Agent:
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
-        self.request_ends: list[int] = []               # message counts of the last requests (Claude cache points)
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
-        self.login_hint = "`tenku login`"          # how the person signs in again where they are (ui: /login)
+        self.connect_hint = "`tenku connect`"      # how the person sets up the server where they are (ui: /connect)
         try:
             self.user = getpass.getuser()
         except Exception:  # noqa: BLE001
@@ -824,8 +682,8 @@ class Agent:
                        .replace("{image_part}", self.provider.image_part))
 
     def append_note(self, text: str) -> None:
-        """A harness note to the model: a developer message, on Claude a mid-conversation system message where the
-        model takes one (else user text), on Chat Completions user text."""
+        """A harness note to the model: user text (Chat Completions has no mid-conversation system message that
+        every chat template accepts)."""
         self.provider.add_note(self, text)
 
     def flush_notes(self) -> None:
@@ -844,26 +702,19 @@ class Agent:
             self.save_meta()
         return added
 
-    # ---- classifier refusals ------------------------------------------------------------------------------------- #
+    # ---- content-filter refusals --------------------------------------------------------------------------------- #
     def handle_refusal(self, resp: dict[str, Any]) -> str | None:
-        """A response that a safety classifier stopped ends the turn: none of it is
-        kept in the transcript or run, and the request is not retried or sent to another model. Returns what the
-        person is told, or None when the response is not a refusal."""
+        """A response that the server's content filter stopped (finish_reason content_filter) ends the turn: none of
+        it is kept in the transcript or run, and the request is not retried. Returns what the person is told, or None
+        when the response is not a refusal."""
         details = resp.get("refusal")
-        output = resp.get("output")
-        if details is None and isinstance(output, list):
-            for item in output:
-                if item.get("type") == "message" and any(
-                        part.get("type") == "refusal" for part in item.get("content") or []):
-                    details = {"type": "refusal"}
-                    break
         if details is None:
             return None
         category = details.get("category") if isinstance(details, dict) else None
         self.journal("refusal", details=details, discarded_blocks=len(resp.get("output") or []))
         self.trace.note(self._req, "refusal", category=category, discarded_blocks=len(resp.get("output") or []))
-        self.log(f"classifier refusal [{category or 'unknown'}] on {self.cfg['model']}: stopped")
-        return ("the model's safety classifier declined this turn" + (f" ({category})" if category else "")
+        self.log(f"content filter refusal [{category or 'unknown'}] on {self.cfg['model']}: stopped")
+        return ("the server's content filter declined this turn" + (f" ({category})" if category else "")
                 + "; nothing from that response was kept or run")
 
     def save_transcript(self, good: bool = True) -> None:
@@ -962,16 +813,9 @@ class Agent:
         return True
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
-    def credentials(self, force_refresh: bool = False) -> tuple[str | None, str]:
-        """The secret for the next call and which credential it is: "chatgpt", "api_key" or "none"."""
-        mode = str(self.cfg.get("auth") or "auto")
-        if plan_signs(self.cfg):
-            return _auth.Store().access_token(force_refresh), "chatgpt"
-        if mode in ("auto", "api_key"):
-            key = _providers.api_key(self.cfg.get("api_key_env") or self.provider.api_key_env)
-            if key:
-                return key, "api_key"
-        return None, "none"
+    def api_key(self) -> str | None:
+        """The server's API key for the next call, or None: a local server usually needs none."""
+        return _providers.api_key(self.cfg.get("api_key_env") or self.provider.api_key_env)
 
     def _retry_limit(self, key: str) -> int:
         value = self.cfg.get(key)
@@ -995,13 +839,13 @@ class Agent:
             self.meta["throttle_wait_s"] += wait
         return True
 
-    def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
+    def _send_once(self, token: str | None) -> dict[str, Any]:
         t1 = now()
         self._req, self._summary = None, ""
         self._pending_summaries = []
         self._response_started = False
         try:
-            out = self.provider.send(self, token, kind)
+            out = self.provider.send(self, token)
         except BaseException as exc:
             self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
                           status=getattr(exc, "status", None), code=getattr(exc, "code", None),
@@ -1016,12 +860,12 @@ class Agent:
         self._pending_summaries = []
         return out
 
-    def _send_request(self, token: str | None, kind: str) -> dict[str, Any]:
+    def _send_request(self, token: str | None) -> dict[str, Any]:
         limit = self._retry_limit("request_max_retries")
         for attempt in range(limit + 1):
             self._check_cancel()
             try:
-                return self._send_once(token, kind)
+                return self._send_once(token)
             except _providers.HTTPStatusError as exc:
                 err = ModelError(exc.status, exc.body)
                 if exc.status < 500 or err.code in NON_RETRYABLE_CODES or attempt == limit \
@@ -1058,8 +902,8 @@ class Agent:
             from urllib.parse import urlparse
             where = urlparse(str(self.cfg.get("api_base") or ""))
             err = ModelError(0, f"nothing is listening at {where.netloc or where.path} (the connection was refused). "
-                                "That address is on this machine: start the server there (a gateway such as LiteLLM, "
-                                "or Ollama), or point api_base at the right port. Not retried for longer, because "
+                                "That address is on this machine: start the model server there (llama.cpp, vLLM, "
+                                "Ollama, ...), or point api_base at the right port. Not retried for longer, because "
                                 "waiting does not start a server")
         else:
             err = ModelError(0, _connection_problem(last))
@@ -1075,18 +919,14 @@ class Agent:
         detail = error_detail(exc.body) if exc.status else exc.body
         # a sentence ends with a full stop, unless it ends with a link, which the stop would break when clicked
         detail = detail if detail.endswith((".", "!", "?")) or re.search(r"https?://\S+$", detail) else detail + "."
-        chatgpt = self.meta.get("auth") == "chatgpt"
         env = self.cfg.get("api_key_env") or self.provider.api_key_env
         retried = f", still after retrying for {exc.retried_s:.0f}s" if exc.retried_s else ""
         status = exc.status
         if status == 0:
             return f"No answer from {host}{retried}: {detail}"
         if status == 401:
-            fix = (f"Run {self.login_hint} to sign in again." if chatgpt else
-                   f"Check the key in ${env}, or save a new one with {self.login_hint}.")
-            return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"
-        if status == 402 or exc.code == "insufficient_quota":
-            return f"{host} says the account has no credit or quota left (HTTP {status}): {detail}"
+            return (f"{host} did not accept the API key (HTTP 401): {detail} Run {self.connect_hint} with the key the "
+                    f"server was started with (--api-key), or set ${env}.")
         if status == 403:
             return f"{host} refused the request (HTTP 403): {detail}"
         if status == 404:
@@ -1095,7 +935,7 @@ class Agent:
         if status == 413:
             return f"The request is too large for {host} (HTTP 413): {detail}"
         if status == 429:
-            return f"{host} is limiting requests from this account (HTTP 429){retried}: {detail}"
+            return f"{host} is limiting requests (HTTP 429){retried}: {detail}"
         if status >= 500:
             return f"{host} is failing (HTTP {status}){retried}: {detail}"
         if status == 200:
@@ -1103,7 +943,6 @@ class Agent:
         return f"{host} answered HTTP {status}: {detail}"
 
     def call_model(self) -> dict[str, Any]:
-        force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")
         self._retry_waited = 0.0
@@ -1112,20 +951,7 @@ class Agent:
             self._check_cancel()
             retry_after, status, detail = None, None, ""
             try:
-                token, kind = self.credentials(force_refresh)
-            except _auth.NeedLogin:
-                raise
-            except _auth.AuthError as exc:
-                self._check_cancel()
-                if retries >= limit or not self._backoff(retry_delay(retries), f"sign-in refresh: {exc}", retries,
-                                                         max_retries=limit):
-                    raise self._gave_up(exc) from None
-                retries += 1
-                continue
-            force_refresh = False
-            self.meta["auth"] = kind
-            try:
-                return self._send_request(token, kind)
+                return self._send_request(self.api_key())
             except json.JSONDecodeError as exc:
                 self._check_cancel()
                 unreadable += 1
@@ -1136,9 +962,6 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind == "chatgpt" and not refreshed:
-                    refreshed = force_refresh = True
-                    continue
                 if last.code in NON_RETRYABLE_CODES:
                     raise last from None
                 # HTTP 5xx has already used its request retries. Only server advice permits another batch.
@@ -1150,12 +973,10 @@ class Agent:
                 reason, detail = f"HTTP {status}", error_detail(exc.body)
             except StreamFailure as exc:
                 self._check_cancel()
-                last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body)
+                last = ModelError(200, exc.body)
                 if exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body):
                     raise last from None
                 retry_after = exc.retry_after
-                if exc.code in ("server_overloaded", "policy_capacity_unavailable") and retry_after is None:
-                    raise last from None
                 status, reason, detail = last.status, f"the stream failed ({exc.code})", error_detail(exc.body)
             except StreamInterrupted as exc:
                 self._check_cancel()
@@ -1189,10 +1010,9 @@ class Agent:
             retries += 1
         raise self._gave_up(last)
 
-    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> None:
-        """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
-        `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
-        self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
+    def sending(self, body: dict[str, Any], key: str) -> None:
+        """Called by the provider with the request exactly as it is about to go out; `key` names its item list."""
+        self._req = self.trace.request(body, key, self.meta["turn"])
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
@@ -1205,30 +1025,13 @@ class Agent:
         written = int(((u.get("input_tokens_details") or {}).get("cache_write_tokens")) or 0)
         out = int(u.get("output_tokens") or 0)
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
-        priced = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
         m = self.meta
-        reported_cost = u.get("cost_usd")
-        if pr:
-            rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
-            plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
-            cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
-                    + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
-            has_cost = True
-        elif isinstance(reported_cost, (int, float)):
-            cost = float(reported_cost)
-            has_cost = True
-        else:
-            cost = 0.0
-            has_cost = False
-            m["cost_known"] = False
         m["model_calls"] += 1
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
         m["cache_write_tokens"] = m.get("cache_write_tokens", 0) + written
         m["output_tokens"] += out
         m["reasoning_tokens"] += reasoning
-        m["cost_usd"] = round(m["cost_usd"] + cost, 6)
         m["last_context_tokens"] = inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
@@ -1238,10 +1041,9 @@ class Agent:
             for k in ("prompt_tokens", "prompt_s", "output_tokens", "output_s"):
                 served[k] = round(served.get(k, 0) + timings[k], 3)
             m["last_timings"] = timings
-        self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
+        self.journal("model_call", request=self._req, model=resp.get("model"), request_model=self.cfg.get("model"),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
-                     cache_write_tokens=written,
-                     output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
+                     cache_write_tokens=written, output_tokens=out, reasoning_tokens=reasoning,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"),
                      **({"timings": timings} if timings else {}))
         if timings:
@@ -1353,10 +1155,9 @@ class Agent:
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def status_line(self) -> str:
         m = self.meta
-        cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         window = f" / {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
         return (f"[harness] turn {m['turn']} | context {m['last_context_tokens']:,}{window} tokens | total in {m['input_tokens']:,} "
-                f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
+                f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
 
     def finish(self, status: str, summary: str) -> None:
@@ -1366,8 +1167,7 @@ class Agent:
         self.journal("finish", status=status, summary=summary[:2000])
         self.save_transcript()
         self.save_meta()
-        cost = f"${self.meta['cost_usd']:.2f}" if self.meta.get("cost_known", True) else "cost unknown"
-        self.log(f"finished: {status} after {self.meta['turn']} turns, {cost}")
+        self.log(f"finished: {status} after {self.meta['turn']} turns")
 
     def start(self) -> bool:
         """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
@@ -1395,7 +1195,7 @@ class Agent:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
             status, summary = self.run_turn(interactive=False)
             self.finish(status, summary)
-            return 1 if status in ("error", "stopped_usage_limit") else 0
+            return 1 if status == "error" else 0
 
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`)."""
@@ -1447,8 +1247,6 @@ class Agent:
             m = self.meta
             if m["turn"] >= int(self.cfg.get("max_turns") or 10**9):
                 return "stopped_max_turns", f"max_turns={self.cfg.get('max_turns')} reached"
-            if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
-                return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             self._check_cancel()
             self.load_transcript_if_edited()
             self.flush_notes()
@@ -1501,23 +1299,18 @@ class Agent:
                     continue
                 if (exc.status == 400 and re.search(r"reasoning|encrypted|thinking|signature|thought", exc.body, re.I)
                         and self.provider.strip_reasoning(self.items)):
-                    # Encrypted reasoning only verifies for the model that produced it, e.g. after /model.
+                    # Another model's reasoning (after /model) can break a chat template that renders it.
                     self.append_note("[harness] the API rejected earlier reasoning items (HTTP 400), so "
                                      "they were removed from your transcript. Error: " + exc.body[:1000])
                     self.journal("reasoning_strip", error=exc.body[:1000])
                     self.save_transcript()
                     self.save_meta()
                     continue
-                if exc.code == USAGE_LIMIT_CODE:
-                    return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Tenku's share "
-                                                   f"of it). Manage usage: {_auth.USAGE_URL}")
                 if exc.code == "context_length_exceeded" or CONTEXT_FULL.search(exc.body):
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
                 return "error", self.failure_text(exc)
-            except _auth.NeedLogin as exc:
-                return "error", f"{exc}"
             self.edited_pending = False      # the API accepted what we sent
             self.account(resp)
             refused = self.handle_refusal(resp)
@@ -1548,8 +1341,6 @@ class Agent:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
-            if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
-                self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")

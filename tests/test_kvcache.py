@@ -9,13 +9,13 @@ import pytest
 
 from tenku import kvcache, session
 from tenku.runtime import auth
-from test_llamacpp import fake_llamacpp, interactive, login, started
+from test_llamacpp import connect, fake_llamacpp, interactive, started
 
 
 @pytest.fixture
 def server(isolated_home, monkeypatch):
     srv, url = fake_llamacpp()
-    login(monkeypatch, url)
+    connect(url)
     srv.state["slot"] = 85000                       # the conversation the server holds
     yield srv
     srv.shutdown()
@@ -56,7 +56,7 @@ def test_another_model_or_context_makes_a_saved_cache_useless(server, tmp_path):
 def test_a_server_started_without_a_save_path_refuses(isolated_home, monkeypatch, tmp_path):
     srv, url = fake_llamacpp(save_path=False)
     try:
-        login(monkeypatch, url)
+        connect(url)
         with pytest.raises(auth.HTTPError) as exc:
             kvcache.save(cfg(tmp_path), "s1")
     finally:
@@ -69,7 +69,7 @@ def test_nothing_is_saved_where_it_is_not_safe_or_not_wanted(isolated_home, monk
     srv, url = fake_llamacpp({"qwen4-35b": 32768, "other": 8192} if kind == "router" else None,
                              slots=2 if kind == "slots" else 1)
     try:
-        login(monkeypatch, url, choose=lambda slugs: slugs[0])
+        connect(url, choose=lambda slugs: slugs[0])
         if kind == "off":
             session.save_setting("llamacpp_cache_files", 0)
         assert kvcache.save(cfg(tmp_path), "s1") is None
@@ -104,7 +104,7 @@ def test_a_session_keeps_its_cache_when_it_ends_and_gets_it_back_when_resumed(se
 def test_a_server_that_cannot_save_is_quietly_left_alone(isolated_home, monkeypatch, tmp_path):
     srv, url = fake_llamacpp(save_path=False)
     try:
-        login(monkeypatch, url)
+        connect(url)
         app = interactive(tmp_path)
         monkeypatch.setattr(app, "wait", lambda label, work, tail=None: (True, work()))
         app.agent.meta["model_calls"] += 1

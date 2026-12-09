@@ -176,12 +176,12 @@ def test_a_session_is_told_the_servers_names_and_how_bash_reaches_them(tmp_path)
 
 
 def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path, monkeypatch):
-    from fakes import FakeResponses, call, say
+    from fakes import FakeModel, call, first_text, say
     from tenku import cli
     work = tmp_path / "work"
     work.mkdir()
     command = session.own_command() + """ mcp call files echo '{"text": "from the model"}'"""
-    srv = FakeResponses([[call("bash", 1, command=command)], [say("Called it.")]])
+    srv = FakeModel([[call("bash", 1, command=command)], [say("Called it.")]])
     try:
         session.save_setting("api_base", srv.url)
         session.set_trust(work, True)
@@ -189,8 +189,8 @@ def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path, monke
         assert cli.main(["-p", "use the echo tool"]) == 0
     finally:
         srv.close()
-    first = srv.requests[0]["input"][0]["content"][0]["text"]
+    first = first_text(srv.requests[0])
     assert "<mcp_servers>" in first and "\n- files\n" in first
-    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]          # no tool was added
-    output = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
+    assert [t["function"]["name"] for t in srv.requests[0]["tools"]] == ["bash"]          # no tool was added
+    output = next(i["content"] for i in srv.requests[1]["messages"] if i.get("role") == "tool")
     assert output.startswith("from the model | roots: -32601 | token: secret-1\n[exit 0")
