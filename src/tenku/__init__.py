@@ -1,3 +1,3 @@
 """Tenku: an agent harness that leaves the decisions to the model."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

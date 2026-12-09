@@ -6,6 +6,8 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Added
 - llama.cpp: the reasoning efforts a model's chat template takes, as the server lists them in `/props`, are offered
   by `/model` and `/effort` and sent as `reasoning_effort`. Until one is picked nothing is sent and the server's
