@@ -1,13 +1,14 @@
 # Tenku
 
-**A coding agent for your terminal that leaves the decisions to the model.**
+**A minimal coding agent for local models that leaves the decisions to the model.**
 
 Tenku gives a language model a short description of where it is, one tool (`bash`) and control over its own
 context: it sees how full its context is after every step and decides itself what to keep. Everything else,
 like reading files, running tests, calling MCP servers or planning, the model does with bash.
 
-It works with ChatGPT plans, the OpenAI, Anthropic, OpenRouter and Gemini APIs, and local models on a
-[llama.cpp](https://github.com/ggml-org/llama.cpp) server or another OpenAI-compatible one such as vLLM.
+It runs against a model server you start yourself: [llama.cpp](https://github.com/ggml-org/llama.cpp),
+[vLLM](https://docs.vllm.ai), [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or anything else that
+speaks the OpenAI-compatible Chat Completions API. There is no account, no sign-in and no cloud service.
 
 > **Tenku has no sandbox.** The model's commands run as you, with your files, network and credentials, and nothing
 > asks before they run. Use it in projects you trust, or in a container or VM ([how](docs/container.md)).
@@ -28,24 +29,38 @@ tenku update                                        # update to the newest relea
 curl -LsSf https://raw.githubusercontent.com/nochinsky/tenku/main/install.sh | sh -s -- --uninstall   # remove it
 ```
 
-Uninstalling keeps your sessions, settings and saved keys in `~/.tenku`; delete that folder to remove them too.
+Uninstalling keeps your sessions, settings and saved key in `~/.tenku`; delete that folder to remove them too.
 
-## Sign in
+## Start a model server
 
-Pick one:
+Any of these, on this machine or another one on your network. The model must be able to call tools, and the
+server must have tool calling on:
 
 ```bash
-tenku login                 # your ChatGPT Plus or Pro plan (opens the browser)
-tenku login anthropic       # an API key: also openai, openrouter, gemini
-tenku login llamacpp        # a llama.cpp server: asks where it is (127.0.0.1:8080 by default)
+llama-server -m your-model.gguf --jinja -c 65536      # llama.cpp: listens on 127.0.0.1:8080
+vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct --enable-auto-tool-choice --tool-call-parser qwen3_coder
+                                                      # vLLM: 127.0.0.1:8000; the parser depends on the model
+OLLAMA_CONTEXT_LENGTH=65536 ollama serve              # Ollama: 127.0.0.1:11434
+lms server start                                      # LM Studio: 127.0.0.1:1234
 ```
 
-Keys are asked for without being shown and kept in `~/.tenku/auth.json`, which only your account can read.
-`tenku status` shows what is set up.
+Give the server as much context as your memory allows: the model works in it, and a coding session fills a small
+window quickly.
 
-For llama.cpp, start the server with `--jinja` (tool calls need it) and give its address, such as
-`192.168.1.20:8080`. Tenku lists the models it serves for you to pick from and reads the context size each runs
-with; it sends no temperature, sampling or reasoning settings, so the server's own apply.
+## Connect
+
+```bash
+tenku connect 127.0.0.1:8080        # or 192.168.1.20:8000, or a URL; with no address it asks
+```
+
+Tenku asks for an API key, which only a server started with one (`--api-key`) needs: press Enter for none. Then it
+lists the server's models for you to pick from, and on llama.cpp reads the context size each one runs with. A key
+is kept in `~/.tenku/auth.json`, which only your account can read; `TENKU_API_KEY` in the environment comes first.
+`tenku status` shows what is set up, `tenku models` what the server serves. A session started with nothing set up
+asks the same questions, and `/connect` asks them again from inside a session.
+
+Tenku sends no temperature or sampling settings, so the server's own apply, and a reasoning effort only once you
+pick one with `/effort`.
 
 ## Use
 
@@ -71,7 +86,7 @@ Esc stops the model; Enter while it works sends a message it reads at its next s
 ## More
 
 - [Usage](docs/usage.md): every command, key and slash command
-- [Configuration](docs/config.md): `~/.tenku/config.json`, providers, hooks, MCP servers
+- [Configuration](docs/config.md): `~/.tenku/config.json`, servers, hooks, MCP servers
 - [Security](docs/security.md) and [running in a container](docs/container.md)
 - [Changelog](CHANGELOG.md)
 
@@ -92,4 +107,4 @@ agents: [AGENTS.md](AGENTS.md). Publishing a release: [docs/releasing.md](docs/r
 
 MIT. Tenku is a fork of Microsoft's [Freehand](https://github.com/microsoft/FreeHand), whose copyright notice
 stays in [LICENSE](LICENSE); [docs/upstream.md](docs/upstream.md) records what changed and how to bring in fixes
-from it. Not affiliated with Microsoft, OpenAI, Anthropic or Google.
+from it; this fork works with local models only. Not affiliated with Microsoft.

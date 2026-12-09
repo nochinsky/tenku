@@ -14,7 +14,7 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | Next-question suggestions (`suggestions.py`, `next_question` setting) | browser-only feature |
 | Electron desktop app (`desktop/`) and its release workflow | terminal-only fork |
 | Model icons (`modelicons.py`, `model-icons.json`) | only the browser drew them |
-| Connection-profile web API in `connections.py` | only `switch_provider` (behind `freehand login`) is used |
+| Connection-profile web API in `connections.py` | only switching servers (behind `tenku connect`) is used |
 | "No project" workspaces and worktree records in `session.create` | only the browser created them |
 | Translated READMEs, code of conduct, support/security policies, issue/PR templates | Microsoft project boilerplate |
 | PyPI release and nightly live-provider workflows, `docs/releasing.md`, `install.sh` | publish/install upstream's package |
@@ -28,6 +28,8 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | Progress updates (`runtime/progress.py`) and the bash `description` field | extra instructions for the model; descriptions only served the browser |
 | Automatic session titles, global `~/.tenku/AGENTS.md` and `~/.tenku/skills/`, `/review` | hidden model call; instructions and skills are per project |
 | The README's paper material (benchmark tables, charts, video, citation), `docs/assets/`, `THIRD_PARTY_NOTICES.md` | Freehand's results, not this fork's; still in upstream's README. An upstream README change does not apply here: the README is this fork's own |
+| Every cloud API and sign-in: ChatGPT OAuth (`runtime/auth.py`), `tenku login`/`logout`, the Responses and Anthropic providers, the OpenAI, Anthropic, OpenRouter and Gemini presets, `--provider` | local models only: one Chat Completions server, set up with `tenku connect`. Upstream fixes to the Responses or Anthropic providers or to the sign-in do not apply |
+| Costs: the price table (`PRICING`), the models.dev catalog sync, `max_cost_usd`, cost in the footer, `/usage`, stats, exports and the model's status line | a local model costs nothing per token; tokens are shown instead |
 
 The fork was also renamed: `freehand` → `tenku` everywhere (package `src/tenku/`, command, `~/.tenku`, `TENKU_*`
 variables). An upstream fix's paths say `src/freehand/...`; `git cherry-pick` usually follows the rename, and when it
@@ -41,8 +43,9 @@ lists every change).
 
 ## Bringing in fixes from upstream
 
-The agent loop and providers (`src/tenku/runtime/`, upstream's `src/freehand/runtime/`) are where upstream fixes matter most, and they are almost
-untouched here, so they usually apply cleanly:
+The agent loop and the Chat Completions provider (`src/tenku/runtime/`, upstream's `src/freehand/runtime/`) are where
+upstream fixes matter most. The loop is close to upstream's, so its fixes usually apply; a fix that touches the
+Responses or Anthropic code, the sign-in or costs has nothing to apply to here:
 
 ```bash
 git remote add upstream https://github.com/microsoft/FreeHand.git   # once
