@@ -50,7 +50,7 @@ from . import shellenv as _shellenv
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 H = Path(os.environ.get("TENKU_SESSION", "/tenku"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2

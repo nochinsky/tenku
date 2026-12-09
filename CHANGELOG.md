@@ -6,6 +6,8 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 ### Added
 - llama.cpp: how fast the server works. The footer shows the last reply's speed in tokens per second, `/usage` adds
   what the server read and wrote over the session and how fast, and a line says when a call missed the server's
