@@ -62,6 +62,15 @@ missed the server's cache: when it read most of the conversation again, at least
 more. That happens on the first call of a resumed session, after the model edits the start of its context, after
 another effort is picked, and when the server was restarted or evicted the session for another one.
 
+The first of those can be avoided. Start the server with `--slot-save-path DIR` (and one slot, `--parallel 1`, the
+default), and when an interactive session that talked to it ends (quit, `/new`, `/resume`), Tenku has the server
+write the session's cache to a file in that folder; resuming the session reads it back before your first message,
+in seconds instead of the minutes it takes to read a long conversation again. A file holds every token of the
+context and can take gigabytes, so only the last three sessions' caches are kept, in `tenku-1.bin` to `tenku-3.bin`
+(`llamacpp_cache_files` in `~/.tenku/config.json` changes how many; `0` turns it off). A cache is not restored when
+the server runs another model file or context size than it was saved with. A router (several models) or a server
+with more slots is left alone: there is no telling which slot held the session.
+
 There is no built-in reasoning effort. Until you pick one, none is sent and the provider's server uses its own
 default; the footer says `server effort`. Switching to a model with `/model` asks for its effort, offering only the
 levels that change what is sent for that model, with the one you last picked for it first. `/effort` changes it

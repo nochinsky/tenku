@@ -36,6 +36,7 @@ replaced by defaults and never written over.
 | `stream_idle_timeout_ms` | milliseconds | `300000` | timeout waiting for response data |
 | `retry_budget_s` | seconds or `null` | `null` | optional cap on accumulated retry waits, excluding request time |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `tenku mcp add`: see [MCP servers](usage.md#mcp-servers) |
+| `llamacpp_cache_files` | a count | `3` | sessions whose llama.cpp cache is kept on the server; `0`: none |
 
 `model`, `api_base`, `api_key_env`, `auth` and `request_extra` belong to the `provider` in the same file; a session
 started with another `--provider` does not take them.

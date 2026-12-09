@@ -272,6 +272,7 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                 # its context_length is what the model was trained for, often far more than the server holds
                 m["context_window"] = llamacpp_launch_context(raw)
                 status = raw.get("status") if isinstance(raw.get("status"), dict) else {}
+                m["llamacpp_router"] = bool(status)     # a router lists each model's state; one model, none
                 if len(listed) == 1 and not status:              # one model, no router: /props is its own
                     found = llamacpp_props(token, api_base)
                 elif status.get("value") == "loaded":            # a router's loaded model: asking loads nothing
@@ -289,7 +290,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                 continue
             prev = known.get(m["slug"]) if isinstance(known.get(m["slug"]), dict) else {}
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
-                                                       "input_modalities", "llamacpp", "reasoning_levels")
+                                                       "input_modalities", "llamacpp", "llamacpp_router",
+                                                       "reasoning_levels")
                                  if m.get(k) is not None}}
             if m.get("llamacpp") and m.get("context_window") is None:
                 merged.pop("context_window", None)      # what was cached before may be the trained size

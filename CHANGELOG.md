@@ -10,6 +10,10 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 - llama.cpp: how fast the server works. The footer shows the last reply's speed in tokens per second, `/usage` adds
   what the server read and wrote over the session and how fast, and a line says when a call missed the server's
   cache and read most of the conversation again, with how long that took.
+- llama.cpp: a resumed session no longer makes the server read the whole conversation again. With the server
+  started with `--slot-save-path` and one slot, the session's cache is saved on the server when an interactive
+  session ends and restored when it is resumed. The last three sessions' caches are kept
+  (`llamacpp_cache_files`).
 
 ## [0.5.0] - 2026-12-09
 

@@ -38,7 +38,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from tenku import __version__, brand, cli, export, hooks, inputs, meter, session, style, tui, usercommands
+from tenku import __version__, brand, cli, export, hooks, inputs, kvcache, meter, session, style, tui, usercommands
 from tenku.runtime import auth, providers
 from tenku.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from tenku.snapshots import SnapshotError, Snapshots
@@ -1270,6 +1270,7 @@ class Interactive:
         self.prefill = ""
         self.model_cache: dict[tuple[Any, Any], list[str]] = {}
         self.resumed = False
+        self.cache_saved = 0                              # tokens of the server's cache kept when the session ended
         self.context_estimate: tuple[float, Any] | None = None
         self.hold_lock = threading.RLock()
         self.held: list[tuple[str, dict[str, Any]]] | None = None   # events printed after the stage's line
@@ -1293,6 +1294,7 @@ class Interactive:
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
         self.fresh = not self.resumed or not self.agent.items
+        self.calls_at_open = int(self.agent.meta.get("model_calls") or 0)
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
@@ -1610,9 +1612,12 @@ class Interactive:
         self.refresh_models_later()
         warm_models(self.agent.cfg)                  # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
+        self.restore_server_cache()
         threading.Thread(target=self.follow_output, name="tenku-follow", daemon=True).start()
         try:
-            return self.loop(patch_stdout)
+            code = self.loop(patch_stdout)
+            self.save_server_cache()
+            return code
         finally:
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
@@ -1630,8 +1635,44 @@ class Interactive:
         m = self.agent.meta
         used = [f"{kfmt(m['input_tokens'])} in · {kfmt(m['output_tokens'])} out"] if m.get("input_tokens") else []
         cost = cost_text(self.agent, long=False)
-        return " · ".join(["Session saved", *used, *([cost] if cost else []),
+        kept = [f"the server's cache kept ({kfmt(self.cache_saved)} tokens)"] if self.cache_saved else []
+        return " · ".join(["Session saved", *used, *([cost] if cost else []), *kept,
                            f"tenku -c resumes it here (or --resume {self.dir.name})"])
+
+    def restore_server_cache(self) -> None:
+        """A resumed session whose llama.cpp server kept its cache (kvcache.py) gets it back in the background; the
+        server reads it before the first message, which would otherwise make it read the whole conversation."""
+        if not (self.resumed and self.agent.items):
+            return
+        cfg, sid = dict(self.agent.cfg), self.dir.name
+
+        def work() -> None:
+            try:
+                got = kvcache.restore(cfg, sid)
+            except Exception:  # noqa: BLE001  (not running, or started without --slot-save-path: read anew)
+                return
+            if got and got["tokens"] and self.prompt is not None:
+                self.prompt.flash(f"The server's cache of this session is back: {kfmt(got['tokens'])} tokens "
+                                  f"in {tui.duration(got['seconds'])}", 6.0)
+        threading.Thread(target=work, name="tenku-kvcache", daemon=True).start()
+
+    def save_server_cache(self) -> None:
+        """Before this session leaves the screen (quit, /new, /resume): keep its llama.cpp server's cache of it, if
+        it talked to the server since it opened (kvcache.py). Esc leaves it to the server to finish unheard."""
+        self.cache_saved = 0
+        if int(self.agent.meta.get("model_calls") or 0) <= self.calls_at_open or kvcache.file_limit() == 0:
+            return
+        cfg, sid = dict(self.agent.cfg), self.dir.name
+        if kvcache.server_of(cfg) is None:
+            return
+
+        def work() -> dict[str, Any] | None:
+            try:
+                return kvcache.save(cfg, sid)
+            except Exception:  # noqa: BLE001  (not running, or started without --slot-save-path: nothing kept)
+                return None
+        done, got = self.wait("Saving the server's cache of this session", work)
+        self.cache_saved = int((got or {}).get("tokens") or 0) if done else 0
 
     def follow_output(self) -> None:
         """With ctrl+o open, the running command's whole output grows in the log as it comes."""
@@ -2439,6 +2480,7 @@ class Interactive:
                 grid.add_row(s["name"], s["description"])
             self.renderer.info(grid if found else Text("No skills: `tenku skills` says where they go.", style="dim"))
         elif cmd == "/new":
+            self.save_server_cache()
             self.open(session.create(self.cwd, interactive=True, overrides={**self.overrides, **self.permissions()}))
             self.forget_inputs()
             self.start_over()
@@ -2849,6 +2891,7 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
+            self.save_server_cache()
             self.open(chosen["path"])
             self.forget_inputs()
             where = Path(str(chosen.get("cwd") or self.cwd))
@@ -2861,6 +2904,7 @@ class Interactive:
                     if isinstance(history, inputs.ProjectHistory):
                         history.cwd = str(where)
             self.start_over()
+            self.restore_server_cache()
             if moved:
                 self.say(f"This session works in {short_path(where)}: commands and @ files are from there now.",
                          "dim")

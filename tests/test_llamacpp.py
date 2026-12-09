@@ -26,15 +26,19 @@ MODEL = "qwen4-35b"
 OTHER = "qwen4-35b-obliterated"
 
 
-def fake_llamacpp(windows=None, key=KEY, router=None, levels=None):
+def fake_llamacpp(windows=None, key=KEY, router=None, levels=None, slots=1, save_path=True):
     """GET /v1/models and GET /props as llama.cpp answers them. *windows* is {model: the --ctx-size it runs with}.
     One model: no launch arguments listed, /props says its n_ctx. Several (a router): each entry has the arguments
     it is started with and a context_length that is what the model was trained for, and /props for a model would
     load it. *levels*: the efforts /props lists for every model's chat template (None: an older server that does
-    not say). The paths asked for are kept in .paths."""
+    not say). *slots* is its --parallel; *save_path* whether it was started with --slot-save-path, so that
+    POST /slots/0?action=save|restore works: the files it holds are .files ({name: tokens}), and the slot's tokens
+    are .state["slot"]. The paths asked for are kept in .paths."""
     windows = windows or {MODEL: 32768}
     router = len(windows) > 1 if router is None else router
-    paths, auth_headers, state = [], [], {"levels": levels}
+    paths, auth_headers = [], []
+    state = {"levels": levels, "model_path": "models/qwen4-35b-IQ3_XXS.gguf", "slot": 0}
+    files: dict[str, int] = {}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -61,15 +65,39 @@ def fake_llamacpp(windows=None, key=KEY, router=None, levels=None):
             elif path == "/props":
                 model = dict(urllib.parse.parse_qsl(query)).get("model")
                 n_ctx = 0 if router and not model else windows[model or next(iter(windows))]
-                props = {"default_generation_settings": {"n_ctx": n_ctx}}
+                props = {"default_generation_settings": {"n_ctx": n_ctx}, "total_slots": slots,
+                         "model_path": state["model_path"]}
                 if state["levels"] is not None:
                     props["chat_template_caps"] = {"supports_reasoning_effort": bool(state["levels"]),
                                                    "supports_tools": True, "reasoning_effort_levels": state["levels"]}
                 send_json(self, 200, props)
             else:
                 send_json(self, 404, {"error": {"message": "not found"}})
+
+        def do_POST(self):
+            paths.append(self.path)
+            path, _, query = self.path.partition("?")
+            action = dict(urllib.parse.parse_qsl(query)).get("action")
+            name = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}").get("filename")
+            if self.headers.get("Authorization") != f"Bearer {key}":
+                send_json(self, 401, {"error": {"message": "Invalid API Key", "code": 401}})
+            elif path != "/slots/0" or action not in ("save", "restore"):
+                send_json(self, 404, {"error": {"message": "not found"}})
+            elif not save_path:
+                send_json(self, 501, {"error": {"code": 501, "type": "not_supported_error", "message":
+                                                "This server does not support slots action."}})
+            elif action == "save":
+                files[name] = state["slot"]
+                send_json(self, 200, {"id_slot": 0, "filename": name, "n_saved": state["slot"],
+                                      "n_written": state["slot"] * 1000, "timings": {"save_ms": 1500.0}})
+            elif name not in files:
+                send_json(self, 400, {"error": {"code": 400, "message": "failed to restore slot"}})
+            else:
+                state["slot"] = files[name]
+                send_json(self, 200, {"id_slot": 0, "filename": name, "n_restored": files[name],
+                                      "n_read": files[name] * 1000, "timings": {"restore_ms": 2500.0}})
     server, url = serve(Handler)
-    server.paths, server.auth, server.state = paths, auth_headers, state
+    server.paths, server.auth, server.state, server.files = paths, auth_headers, state, files
     return server, url
 
 
@@ -264,7 +292,8 @@ def started(monkeypatch, tmp_path):
     real = ui.threading.Thread
 
     def thread(target, name=None, **kw):
-        return SimpleNamespace(start=target) if name == "tenku-models" else real(target=target, name=name, **kw)
+        return SimpleNamespace(start=target) if name in ("tenku-models", "tenku-kvcache") \
+            else real(target=target, name=name, **kw)
     monkeypatch.setattr(ui.threading, "Thread", thread)
     return interactive(tmp_path)
 

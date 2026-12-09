@@ -30,6 +30,7 @@ cli.py ──────────── argument parsing, subcommands (login
   ├─ session.py ─── sessions on disk, ~/.tenku/config.json, trust, first-message context (AGENTS.md, skills)
   ├─ snapshots.py ─ per-turn git snapshots of the working folder → /undo, /diff
   ├─ export.py ──── history from the journal → resume replay, HTML/Markdown export
+  ├─ kvcache.py ─── a llama.cpp server's cache of a session, saved when it ends and restored when it is resumed
   ├─ hooks.py, usercommands.py, mcp.py, connections.py, stats.py
   │
   └─ runtime/ ───── the agent itself
@@ -72,7 +73,7 @@ images/, snapshots.json   attached images; this session's checkpoints in the fol
 
 Shared state under `~/.tenku/`: `config.json` (settings), `auth.json` (credentials, 0600), `snapshots/` (one
 private git repo per working folder), `trace/` (call traces), `trash/` (deleted sessions), `models.json` (catalog
-cache).
+cache), `server-caches.json` (which session's llama.cpp cache is in which file on the server).
 
 ## One turn (`Agent.run_turn` in runtime/agent.py)
 

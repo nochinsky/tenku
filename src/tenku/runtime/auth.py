@@ -121,6 +121,14 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
     return json.loads(_request("GET", url, timeout, headers=headers))
 
 
+def post_json(url: str, body: Any, token: str | None = None, timeout: float = 60) -> Any:
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    raw = _request("POST", url, timeout, json=body, headers=headers)
+    return json.loads(raw) if raw.strip() else {}
+
+
 # ----------------------------------------------------------------------------------------------------------------- #
 class Store:
     """auth.json: {"active": <subject>, "accounts": {<subject>: record}}, plus a stable per-install host ID."""
