@@ -23,56 +23,14 @@ from tenku.runtime import auth, providers
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "tenku"                 # the distribution name; the command and the package are called tenku
 REPO = "nochinsky/tenku"        # where releases come from (GitHub)
-CHECK_MODEL = "gpt-6.1-sol"          # live checks use this small model by default
-# `tenku login <service>` saves an API key under the variable the provider reads it from.
-KEY_SERVICES = {
-    "openai": ("OpenAI", providers.RESPONSES, "OPENAI_API_KEY"),
-    "anthropic": ("Anthropic", providers.ANTHROPIC, "ANTHROPIC_API_KEY"),
-    "openrouter": ("OpenRouter", providers.CHAT, "OPENROUTER_API_KEY"),
-    "gemini": ("Google Gemini", providers.CHAT, "GEMINI_API_KEY"),
-    "llamacpp": ("llama.cpp", providers.CHAT, "LLAMACPP_API_KEY"),
-}
 Chooser = Callable[[list[str]], "str | None"]       # picks one model of a server's list; None: the first
 Runner = Callable[[str, Callable[[], Any]], Any]     # does network work while saying what is waited for
 SERVER_TIMEOUT_S = 10                                # a local server answers at once, or is not there
-LATER = "The address and the key are saved: once the server answers, /model lists its models."
+LATER = "The address is saved: once the server answers, /model lists its models."
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `tenku` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Tenku harness. Call the bash tool with command "
               "'echo tenku-check && cat check_token.txt' right now, then reply with its output.")
-
-
-def reasoning_round_trip(token: str, model: str, api_base: str) -> tuple[bool, str]:
-    """Two direct calls: one that needs some reasoning, then one that sends its encrypted reasoning back."""
-    from tenku.runtime import net
-
-    def call(items: list[dict[str, Any]]) -> dict[str, Any]:
-        body = {"model": model, "instructions": "You are a careful assistant.", "store": False, "stream": True,
-                "reasoning": {"effort": "high"}, "include": ["reasoning.encrypted_content"], "input": items}
-        url = f"{api_base.rstrip('/')}/responses"
-        with net.client(url, 300) as http, http.stream("POST", url, json=body,
-                                                         headers={"Authorization": f"Bearer {token}"}) as resp:
-            resp.raise_for_status()
-            return runtime.read_stream(resp.iter_lines())
-
-    def user(text: str) -> dict[str, Any]:
-        return {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
-
-    items = [user("A train leaves at 09:47 and arrives at 14:12; a second leg takes 2h55m after a 38-minute wait. "
-                  "At what time does the trip end? Answer with the time only.")]
-    first = call(items)
-    kept = [{k: it[k] for k in ("type", "id", "summary", "encrypted_content") if k in it}
-            for it in first.get("output", []) if it.get("type") == "reasoning" and it.get("encrypted_content")]
-    if not kept:
-        return False, "no encrypted reasoning item was returned"
-    answer = [{"type": "message", "role": "assistant", "content": it.get("content", [])}
-              for it in first["output"] if it.get("type") == "message"]
-    second = call(items + kept + answer + [user("Add 1 hour 5 minutes to that. Time only.")])
-    return second.get("status") == "completed", f"{len(kept)} item(s) returned and accepted on the next request"
-
-
-def plan_line() -> str:
-    return f"Using ChatGPT plan · Manage usage: {auth.USAGE_URL}"
 
 
 def read_secret(prompt: str) -> str:
@@ -83,80 +41,67 @@ def read_secret(prompt: str) -> str:
     return sys.stdin.readline().strip()
 
 
-def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
-    """What `login`/`logout` act on when it is an API key: (label, provider or None, variable name)."""
-    if args.key_env:
-        return args.key_env, None, args.key_env
-    return KEY_SERVICES.get(args.service)
-
-
-def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
-             service: str | None = None, choose: Chooser | None = None, api_base: str | None = None,
-             run: Runner | None = None) -> tuple[list[str], bool]:
-    """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
-    *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
-    person, and whether another provider/service is still the default."""
+def key_env() -> str:
+    """The variable the server's key is read from and saved under: the one config.json names, else TENKU_API_KEY."""
     from tenku import session
+    return str(session.load_settings().get("api_key_env") or session.DEFAULT_KEY_ENV)
+
+
+def connect_server(api_base: str, key: str | None, forget_key: bool = False, choose: Chooser | None = None,
+                   run: Runner | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Make the server at *api_base* the one new sessions use: save *key* (nowhere but auth.json), or remove the
+    saved one with *forget_key*; ask the server for its models and pick one (*choose*, else the first). Returns the
+    settings it got and what to tell the person."""
+    from tenku import session
+    env = key_env()
     store = auth.Store()
-    others = store.has_login() or any(providers.api_key(v[2]) for v in KEY_SERVICES.values())
-    store.set_api_key(name, key)
-    said = [f"Saved in {store.path} (only your account can read it). It is used when "
-            f"{name} is not set in the environment."]
-    if provider is None:
-        return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
-    extra, problem = preset_extra(service, provider, choose, api_base, run)
+    said: list[str] = []
+    if key:
+        store.set_api_key(env, key)
+        said.append(f"The key is saved in {store.path}, which only your account can read ({env} in the "
+                    "environment takes precedence).")
+    elif forget_key and store.set_api_key(env, None):
+        said.append(f"Removed the saved key ({env}).")
+    extra, problem = server_settings(api_base, env, choose, run)
     if problem:
         said.append(problem)
-    settings = session.load_settings()
-    current = settings.get("provider") or providers.RESPONSES
-    same_service = current == provider and all(settings.get(k) == v for k, v in extra.items()
-                                                     if k not in ("model", "reasoning_effort"))
-    if default or (not same_service and not others):                # the only credential there is: use it
-        dropped = session.set_default_provider(provider, extra)
-        said.append(f"New sessions use {label}" + (f" (removed the previous provider's {', '.join(dropped)} from "
-                                                   f"{session.settings_path()})." if dropped else "."))
-        return said, False
-    return said, not same_service
+    dropped = session.set_server(extra)
+    gone = f" (removed {', '.join(dropped)} of the previous server from {session.settings_path()})" if dropped else ""
+    said.append(f"New sessions use {shown_address(api_base)}"
+                + (f" with {extra['model']}" if extra.get("model") else "") + gone + ".")
+    return extra, said
 
 
-def preset_extra(service: str | None, provider: str | None, choose: Chooser | None = None,
-                 api_base: str | None = None, run: Runner | None = None) -> tuple[dict[str, Any], str | None]:
-    """The settings a service preset gives new sessions (*api_base*: the address the person gave), and what went
-    wrong reaching the server, if anything. A preset without a model (a local server) is asked which ones it serves,
-    with the key a session would use; *choose* picks one when there are several (else the first), and only that
-    one's context is asked for: a server that loads models on demand would load every one it was asked about.
-    *run* does each network step while the screen says what is waited for."""
+def server_settings(api_base: str, env: str, choose: Chooser | None = None,
+                    run: Runner | None = None) -> tuple[dict[str, Any], str | None]:
+    """The settings new sessions get for the server at *api_base*, and what went wrong reaching it, if anything. The
+    server is asked which models it serves, with the key a session would use; *choose* picks one when there are
+    several (else the first), and only that one's context is asked for: a server that loads models on demand would
+    load every one it was asked about. *run* does each network step while the screen says what is waited for."""
     from tenku import session
-    preset = session.SERVICES.get(service or "") or {}
-    if provider != providers.CHAT:
-        return {}, None
-    extra = {k: preset[k] for k in ("api_base", "api_key_env", "model", "reasoning_effort") if k in preset}
-    if api_base:
-        extra["api_base"] = api_base
-    if not extra.get("api_base") or preset.get("model"):
-        return extra, None
-    base = str(extra["api_base"])
+    extra: dict[str, Any] = {"api_base": api_base, "api_key_env": env}
     work = run or (lambda label, fn: fn())
-    key = providers.api_key(str(preset.get("api_key_env") or "")) or ""
+    key = providers.api_key(env) or ""
+    where = shown_address(api_base)
     try:
-        listed = work(f"Asking {shown_address(base)} for its models",
-                      lambda: session.refresh_models(key, base, provider, timeout=SERVER_TIMEOUT_S))
+        listed = work(f"Asking {where} for its models",
+                      lambda: session.refresh_models(key, api_base, timeout=SERVER_TIMEOUT_S))
     except auth.HTTPError as exc:
         if exc.code in (401, 403):
-            return extra, (f"The server at {shown_address(base)} refused the key (HTTP {exc.code}). Run /login (or "
-                           "`tenku login llamacpp`) again with the key the server was started with (--api-key).")
-        return extra, f"The server at {shown_address(base)} answered with an error: {exc}. {LATER}"
+            return extra, (f"The server at {where} refused the key (HTTP {exc.code}). Connect again with the key "
+                           "the server was started with (--api-key).")
+        return extra, f"The server at {where} answered with an error: {exc}. {LATER}"
     except Exception as exc:  # noqa: BLE001  (not running, a wrong address: said, and /model works later)
-        return extra, f"Could not reach the server at {shown_address(base)}: {exc or type(exc).__name__}. {LATER}"
+        return extra, f"Could not reach the server at {where}: {exc or type(exc).__name__}. {LATER}"
     slugs = [str(m["slug"]) for m in listed if m.get("slug")]
     if not slugs:
-        return extra, f"The server at {shown_address(base)} lists no models. {LATER}"
+        return extra, f"The server at {where} lists no models. {LATER}"
     model = (choose(slugs) if choose and len(slugs) > 1 else None) or slugs[0]
     extra["model"] = model
     if session.model_info(model).get("llamacpp") and not session.model_info(model).get("context_window"):
         try:
             work("Asking the server for the model's context",
-                 lambda: session.learn_llamacpp(key, base, model, router=len(slugs) > 1))
+                 lambda: session.learn_llamacpp(key, api_base, model, router=len(slugs) > 1))
         except Exception:  # noqa: BLE001  (the window is not shown; nothing else depends on it)
             pass
     return extra, None
@@ -197,192 +142,75 @@ def choose_on_terminal(slugs: list[str]) -> str | None:
             return slugs[int(got) - 1]
 
 
-def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
+def cmd_connect(args: argparse.Namespace) -> int:
     from tenku import session
-    preset = session.SERVICES.get(args.service or "") or {}
-    address = None
-    if preset.get("ask_api_base"):                    # a server of your own: where it is comes first
-        shown = shown_address(session.saved_api_base(name) or preset["api_base"])
-        typed = getattr(args, "address", None)
-        try:
-            if not typed and sys.stdin.isatty():
-                typed = input(f"{label} server address [{shown}]: ").strip()
-            address = server_address(typed or shown)
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 1
-        except ValueError:
-            print(f"{typed} is not an address like 192.168.1.20:8080 or http://127.0.0.1:8080.", file=sys.stderr)
-            return 1
+    shown = shown_address(session.saved_api_base() or session.DEFAULT_API_BASE)
+    typed = args.address
     try:
-        key = read_secret(f"{label} API key (not shown): ")
+        if not typed and sys.stdin.isatty():
+            typed = input(f"Server address [{shown}]: ").strip()
+        address = server_address(typed or shown)
     except (EOFError, KeyboardInterrupt):
         print()
         return 1
-    if not key:
-        print("No key given; nothing was saved.", file=sys.stderr)
+    except ValueError:
+        print(f"{typed} is not an address like 192.168.1.20:8080 or http://127.0.0.1:8080.", file=sys.stderr)
         return 1
-    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
-                                   choose=choose_on_terminal, api_base=address,
-                                   run=lambda what, work: (print(f"{what}...", file=sys.stderr), work())[1])
+    key = ""
+    if not args.no_key:
+        saved = key_env() in auth.Store().api_keys()
+        try:
+            key = read_secret("API key (not shown; Enter keeps the saved one): " if saved else
+                              "API key, if the server was started with --api-key (not shown; Enter for none): ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 1
+    _, said = connect_server(address, key, forget_key=args.no_key, choose=choose_on_terminal,
+                             run=lambda what, work: (print(f"{what}...", file=sys.stderr), work())[1])
     print("\n".join(said))
-    if other_default:
-        flags = f"--provider {provider}" + (
-            f" --api-base {address or preset['api_base']} --api-key-env {name}" if preset.get("api_base") else "")
-        print(f"Use it with `tenku {flags}`, or make it the default: `tenku login {args.service} --default`.")
-    return 0
-
-
-def remote_sign_in(port: int = auth.DEFAULT_PORT) -> str | None:
-    """On a machine reached over SSH, or in a container, the browser that signs in is on another computer, and the
-    sign-in ends at 127.0.0.1 on this one, which that browser cannot reach. What to do about it, or None here."""
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
-        return (f"This is a remote machine: the sign-in ends at 127.0.0.1:{port} here. Forward that port from "
-                f"your own computer first (ssh -L {port}:127.0.0.1:{port} <this host>), then open the link there.")
-    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
-        return (f"This is a container: the sign-in ends at 127.0.0.1:{port} inside it, which your browser cannot "
-                "reach. Sign in on your own machine instead (see docs/container.md), or publish the port.")
-    return None
-
-
-def cmd_login(args: argparse.Namespace) -> int:
-    target = key_target(args)
-    if target:
-        return login_key(args, *target)
-    store = auth.Store()
-    hint = remote_sign_in(args.port)
-    if hint:
-        print(hint, file=sys.stderr)
-    try:
-        acct, first = auth.login(store, new_account=args.new_account, port=args.port,
-                                 open_browser=(lambda url: None) if args.no_browser or hint else None)
-    except auth.AuthError as exc:
-        print(f"Sign-in failed: {exc}", file=sys.stderr)
-        return 1
-    print(f"Signed in with ChatGPT as {acct.get('email') or acct['subject']}.")
-    if not acct.get("plan_usage"):
-        print("Plan usage was not granted, so Tenku cannot use your ChatGPT plan with this sign-in. Run "
-              "`tenku login` again and allow it, or use your own API key (`tenku login openai`).")
-        return 1
-    if first:
-        print("\nYou're using your ChatGPT plan\n"
-              "Tenku's requests count toward your ChatGPT plan usage. You can cap Tenku's weekly share or check "
-              f"your usage at {auth.USAGE_URL}\n")
-    print(plan_line())
-    if args.default:
-        from tenku import session
-        session.set_default_provider(providers.RESPONSES)
-    return 0
-
-
-def cmd_logout(args: argparse.Namespace) -> int:
-    store = auth.Store()
-    target = key_target(args)
-    if target:
-        print(f"Removed the saved {target[0]} API key." if store.set_api_key(target[2], None)
-              else f"No {target[0]} API key is saved.")
-        return 0
-    if not store.active() or not store.active().get("refresh_token"):
-        print("Not signed in.")
-        return 0
-    if auth.logout(store):
-        print("Signed out; the refresh token was revoked.")
-    else:
-        print("Signed out locally, but revocation could not be confirmed. To be sure, disconnect Tenku in ChatGPT "
-              "Settings > Security and login > Sign in with ChatGPT.")
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    """Every credential Tenku could use, without showing any of them."""
-    import os
-
+    """The server, model and key new sessions here would use, without showing the key and without a request."""
     from tenku import session
-    store = auth.Store()
-    acct = store.active()
-    signed_in = bool(acct and acct.get("refresh_token"))
-    if signed_in:
-        print(f"Signed in with ChatGPT as {acct.get('email') or acct['subject']}")
-        if acct.get("plan_usage"):
-            print(plan_line())
-        else:
-            print("Plan usage is not enabled for this sign-in; run `tenku login` again and allow it.")
-        left = float(acct.get("expires_at") or 0) - time.time()
-        print(f"Access token: {'valid for %d min' % (left // 60) if left > 0 else 'expired'} (refreshed automatically)")
-    else:
-        print("Not signed in with ChatGPT (`tenku login`).")
-    saved = store.api_keys()
-    names = sorted({v[2] for v in KEY_SERVICES.values()} | set(saved))
-    found = [(n, "environment" if os.environ.get(n) else "saved") for n in names if os.environ.get(n) or n in saved]
-    for name, where in found:
-        print(f"API key {name}: {where}")
-    if not found:
-        print("No API keys (`tenku login openai`, `tenku login anthropic`, or the environment).")
-    settings = session.load_settings()
-    print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}")
-    print(f"Credentials: {store.path}")
-    return 0 if signed_in or found else 1
+    cfg = session.new_config(Path.cwd(), interactive=True)
+    env = str(cfg.get("api_key_env") or session.DEFAULT_KEY_ENV)
+    where = ("from the environment" if os.environ.get(env) else
+             f"saved in {auth.Store().path}" if env in auth.Store().api_keys() else "none")
+    print(f"Server: {shown_address(str(cfg.get('api_base') or ''))}")
+    print(f"Model: {cfg.get('model') or 'none picked (`tenku connect`)'}")
+    print(f"API key ({env}): {where}")
+    problem = session.setup_problem(cfg)
+    if problem:
+        print(problem, file=sys.stderr)
+    return 1 if problem else 0
 
 
 def cmd_models(args: argparse.Namespace) -> int:
-    """The models of the provider new sessions use (or --provider), with whatever credential a session would."""
+    """The models the server of new sessions serves, asked with the key a session would use."""
     from tenku import session
-    if getattr(args, "sync", False):
-        try:
-            count = session.sync_catalog(url=args.catalog_url or None)
-        except Exception as exc:  # noqa: BLE001
-            print(f"Could not sync model catalog: {exc}", file=sys.stderr)
-            return 1
-        if count:
-            print(f"Synced {count} model entries into {auth.home() / 'models.json'}.")
-        else:
-            print("Catalog sync is disabled (`model_catalog_url` is empty/null) or returned no entries.")
-        return 0
-    settings = session.load_settings()
-    name = args.provider or settings.get("provider") or providers.RESPONSES
-    prov = providers.get(name)
-    mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
-    base = str((mine and settings.get("api_base")) or prov.api_base)
-    env = str((mine and settings.get("api_key_env")) or prov.api_key_env)
-    if not base:
-        print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
+    cfg = session.new_config(Path.cwd(), interactive=False)
+    base = str(cfg.get("api_base") or "")
+    if session.setup_problem(cfg):
+        print(session.setup_problem(cfg), file=sys.stderr)
         return 1
     try:
-        if name == providers.RESPONSES and auth.Store().has_login():
-            token = auth.Store().access_token()
-            models = auth.list_models(token, base)
-            session.refresh_models(token, base)
-        else:
-            key = providers.api_key(env)
-            if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
-                print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
-                return 1
-            if name == providers.ANTHROPIC:
-                models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
-                          for m in session.refresh_models(key, base, name)]
-            else:
-                models = auth.list_models(key, base)
-    except Exception as exc:  # noqa: BLE001  (a sign-in problem, the network, a service without a model list)
-        print(f"Could not list models: {exc}", file=sys.stderr)
+        models = session.refresh_models(providers.api_key(str(cfg.get("api_key_env") or "")) or "", base,
+                                        timeout=SERVER_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001  (not running, a wrong address, a refused key)
+        print(f"Could not list the models of {shown_address(base)}: {exc}", file=sys.stderr)
         return 1
     for m in models:
-        print(m["slug"] if m["name"] == m["slug"] else f"{m['slug']}  ({m['name']})")
+        if m.get("slug"):
+            ctx = m.get("context_window")
+            print(str(m["slug"]) + (f"  ({int(ctx):,} tokens of context)" if ctx else ""))
     return 0
 
 
-def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
-    if prov_name == providers.RESPONSES:
-        return [str(i.get("output") or "") for i in items if i.get("type") == "function_call_output"]
-    if prov_name == providers.ANTHROPIC:
-        return [str(b.get("content") or "") for i in items
-                if i.get("role") == "user" and isinstance(i.get("content"), list)
-                for b in i["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
-    return [str(i.get("content") or "") for i in items if i.get("role") == "tool"]
-
-
 def cmd_check(args: argparse.Namespace) -> int:
-    """Live check of a provider or the ChatGPT sign-in: model list, then a tiny agent run that streams, calls bash,
-    carries reasoning and harness status messages across requests, and finishes."""
+    """Live check of the model server: its model list, then a tiny agent run that streams, calls bash, carries the
+    harness status line across requests, and finishes."""
     from tenku import session as sess
     ok = True
 
@@ -391,61 +219,26 @@ def cmd_check(args: argparse.Namespace) -> int:
         ok = ok and passed
         print(f"  {'✓' if passed else '✗'} {text}")
 
-    preset = sess.SERVICES.get(getattr(args, "service", None) or "") or {}
     model_arg = getattr(args, "model", None) or getattr(args, "session_model", None)
-    overrides = {k: v for k, v in (
-        ("provider", getattr(args, "provider", None) or preset.get("provider")),
-        ("api_base", getattr(args, "api_base", None) or preset.get("api_base")),
-        ("api_key_env", getattr(args, "api_key_env", None) or preset.get("api_key_env")),
-        ("model", model_arg or preset.get("model")),
-    ) if v}
+    overrides = {k: v for k, v in (("api_base", getattr(args, "api_base", None)),
+                                   ("api_key_env", getattr(args, "api_key_env", None)), ("model", model_arg)) if v}
     cfg = sess.new_config(Path.cwd(), interactive=False, overrides=overrides)
-    prov_name = str(cfg.get("provider") or providers.RESPONSES)
-    store = auth.Store()
-    acct = store.active()
-    use_chatgpt = (prov_name == providers.RESPONSES
-                   and str(cfg.get("api_base") or "").rstrip("/") == runtime.DEFAULT_CONFIG["api_base"].rstrip("/")
-                   and bool(acct and acct.get("refresh_token")) and not overrides.get("api_key_env"))
-    if use_chatgpt:
-        assert acct is not None
-        print(f"Tenku {__version__} check: Sign in with ChatGPT as {acct.get('email') or acct['subject']}")
-        print(f"  {plan_line()}")
-        print("  This sends a few small requests on your ChatGPT plan.")
-        try:
-            token = store.access_token()
-            models = auth.list_models(token, runtime.DEFAULT_CONFIG["api_base"])
-        except Exception as exc:  # noqa: BLE001
-            report(False, f"listing models failed: {exc}")
-            return 1
-        slugs = [m["slug"] for m in models]
-        report(bool(slugs), f"{len(slugs)} models available: {', '.join(slugs[:12]) or 'none'}")
-        model = model_arg or (CHECK_MODEL if CHECK_MODEL in slugs else (slugs[0] if slugs else None))
-        if not model:
-            return 1
-        run_cfg: dict[str, Any] = {"model": model, "reasoning_effort": args.effort, "auth": "chatgpt", "max_turns": 6}
-    else:
-        problem = sess.credentials_problem(cfg)
-        if problem:
-            print(problem, file=sys.stderr)
-            return 1
-        base = str(cfg.get("api_base") or "")
-        env = str(cfg.get("api_key_env") or "")
-        key = providers.api_key(env)
-        print(f"Tenku {__version__} check: {prov_name} at {base}")
-        slugs = []
-        try:
-            listed = sess.refresh_models(key or "", base, prov_name)
-            slugs = [str(m.get("slug")) for m in listed if m.get("slug")]
-            report(bool(slugs), f"{len(slugs)} models listed (sample: {', '.join(slugs[:6]) or 'none'})")
-        except Exception as exc:  # noqa: BLE001
-            print(f"  · model list skipped ({exc})")
-        model = str(cfg.get("model") or (slugs[0] if slugs else ""))
-        if not model:
-            print("Pass --model MODEL (none configured and model list returned none).", file=sys.stderr)
-            return 1
-        run_cfg = {**cfg, "model": model, "reasoning_effort": args.effort, "max_turns": 6}
-
-    print(f"  model for the run: {model} (reasoning effort {args.effort})")
+    base = str(cfg.get("api_base") or "")
+    key = providers.api_key(str(cfg.get("api_key_env") or ""))
+    print(f"Tenku {__version__} check: the server at {shown_address(base)}")
+    slugs: list[str] = []
+    try:
+        listed = sess.refresh_models(key or "", base, timeout=SERVER_TIMEOUT_S)
+        slugs = [str(m.get("slug")) for m in listed if m.get("slug")]
+        report(bool(slugs), f"{len(slugs)} models listed: {', '.join(slugs[:6]) or 'none'}")
+    except Exception as exc:  # noqa: BLE001
+        report(False, f"listing the models failed: {exc}")
+    model = str(cfg.get("model") or (slugs[0] if slugs else ""))
+    if not model:
+        print("Pass --model MODEL: none is set up and the server listed none.", file=sys.stderr)
+        return 1
+    run_cfg = {**cfg, "model": model, "reasoning_effort": args.effort, "max_turns": 6}
+    print(f"  model for the run: {model} (reasoning effort: {args.effort or 'the server decides'})")
     events: Counter[str] = Counter()
     with tempfile.TemporaryDirectory(prefix="tenku-check-") as td:
         sdir, work = Path(td) / "session", Path(td) / "work"
@@ -467,20 +260,10 @@ def cmd_check(args: argparse.Namespace) -> int:
            + ("" if done else f" — {str(meta.get('finish_summary'))[:600]}"))
     report(events["response.completed"] >= 1 and events["response.output_item.done"] >= 1,
            f"streaming: {events['response.completed']} completed responses, {sum(events.values())} events")
-    outputs = _tool_outputs(items, prov_name)
+    outputs = [str(i.get("content") or "") for i in items if i.get("role") == "tool"]
     report(any("tenku-check" in o for o in outputs), "function tool call (bash) accepted and executed")
-    if use_chatgpt:
-        try:
-            passed, detail = reasoning_round_trip(store.access_token(), model, runtime.DEFAULT_CONFIG["api_base"])
-        except Exception as exc:  # noqa: BLE001
-            passed, detail = False, f"failed: {exc}"
-        report(passed, f"encrypted reasoning round trip: {detail}")
-        developer = [i for i in items if i.get("role") == "developer"]
-        report(bool(developer) and done and meta["model_calls"] >= 2,
-               f"developer-role status messages accepted ({len(developer)} in the transcript)")
-    else:
-        report(done and meta["model_calls"] >= 2,
-               f"multi-turn tool + status round trip accepted ({meta['model_calls']} model calls)")
+    report(done and meta["model_calls"] >= 2,
+           f"multi-turn tool + status round trip accepted ({meta['model_calls']} model calls)")
     print(f"  tokens: input {meta['input_tokens']:,} (cached {meta['cached_tokens']:,}), output {meta['output_tokens']:,}")
     print("All checks passed." if ok and rc == 0 else "Some checks failed.")
     return 0 if ok and rc == 0 else 1
@@ -528,8 +311,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     console = Console(stderr=True, highlight=False)
     json_out = sys.stdout if as_json else None
     if d is not None:
-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
-        if bound:                                    # a session keeps the API it was started with
+        bound = [k for k in ("api_base", "api_key_env") if k in overrides]
+        if bound:                                    # a session keeps the server it was started with
             flags = ", ".join("--" + k.replace("_", "-") for k in bound)
             print(f"Ignored for a resumed session: {flags}.", file=sys.stderr)
         rc, summary = ui.run_headless(d, console=console, json_out=json_out, message=task.strip(),
@@ -542,8 +325,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         d = session.create(cwd, interactive=False, overrides=overrides)
         agent = runtime.Agent(d)
         agent.load_config()
-        problem = session.credentials_problem(agent.cfg)
-        if problem:                                  # before any request: the service would only answer 401
+        problem = session.setup_problem(agent.cfg)
+        if problem:                                  # before any request: there is nothing to send it to
             from tenku.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
@@ -560,7 +343,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--api-base", "--api-key-env"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -633,8 +416,8 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         d = session.create(cwd, interactive=True, overrides=overrides)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:
-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
-        if bound:                                    # the transcript is in the session's provider format
+        bound = [k for k in ("api_base", "api_key_env") if k in overrides]
+        if bound:                                    # a session keeps the server it was started with
             print(f"Ignored for a resumed session: {', '.join('--' + k.replace('_', '-') for k in bound)}.", file=sys.stderr)
         for key, value in overrides.items():         # model and effort apply to it, without becoming defaults
             if key not in bound:
@@ -873,7 +656,7 @@ def _fmt_bytes(n: int) -> str:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    """Offline environment and security self-check: zero API calls, zero cost."""
+    """Offline environment and security self-check: no request to the model server."""
     import os as _os
     import stat
 
@@ -898,11 +681,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # 2. Shell
     shell_bin = shutil.which("bash") or shutil.which("sh")
     row(bool(shell_bin), "shell", shell_bin or "neither bash nor sh found on PATH")
-    # 3. Credentials & private file permissions
+    # 3. Model server & private file permissions
     cfg = session.new_config(Path.cwd(), interactive=True)
-    prob = session.credentials_problem(cfg)
-    row(prob is None, "credentials",
-        "configured" if prob is None else "not configured — run `tenku login` or set an API key")
+    prob = session.setup_problem(cfg)
+    row(prob is None, "server",
+        f"{shown_address(str(cfg.get('api_base')))} · {cfg.get('model')}" if prob is None
+        else "not set up — run `tenku connect`")
     home = auth.home()
     for fname in ("auth.json",):
         fp = home / fname
@@ -1074,8 +858,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    parser = argparse.ArgumentParser(prog="tenku", description="An agent harness that leaves the decisions to the model. "
-                                     "Run without a command for an interactive session in the current directory.")
+    parser = argparse.ArgumentParser(prog="tenku", description="A coding agent for local models that leaves the "
+                                     "decisions to the model. Run without a command for an interactive session in the "
+                                     "current directory; `tenku connect` sets up the model server.")
     parser.add_argument("--version", action="version", version=f"tenku {__version__}")
     parser.add_argument("-p", "--print", dest="task", metavar="TASK", help="run TASK without the interactive UI; "
                         "activity goes to stderr, the final summary to stdout. `-p -` reads TASK from standard input")
@@ -1090,37 +875,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", dest="session_model", help="model for this session")
     parser.add_argument("--effort", dest="session_effort", choices=["low", "medium", "high", "xhigh", "max"],
                         help="reasoning effort for this session")
-    parser.add_argument("--provider", choices=["openai-responses", "anthropic", "openai-chat"],
-                        help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
-                             "(ANTHROPIC_API_KEY) or any OpenAI-compatible Chat Completions service (needs --api-base)")
-    parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
-    parser.add_argument("--api-key-env", help="environment variable that holds the API key")
+    parser.add_argument("--api-base", help="another model server for this session, e.g. http://127.0.0.1:8000/v1")
+    parser.add_argument("--api-key-env", help="environment variable that holds that server's API key")
     sub = parser.add_subparsers(dest="command")
-    p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
-                                     "`login openai`, `login anthropic`")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", *KEY_SERVICES],
-                   help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key")
-    p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a "
-                   'service that config.json names with "api_key_env"')
-    p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
-    p.add_argument("--address", help="where your server listens, for llamacpp: host:port or a URL "
-                   "(asked for when not given)")
-    p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
-    p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
-    p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
-    p.set_defaults(func=cmd_login)
-    p = sub.add_parser("logout", help="revoke and remove the ChatGPT sign-in, or remove a saved API key")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", *KEY_SERVICES])
-    p.add_argument("--key-env", metavar="NAME", help="remove the key saved under this variable's name")
-    p.set_defaults(func=cmd_logout)
-    sub.add_parser("status", help="show the sign-in and which API keys are there").set_defaults(func=cmd_status)
-    p = sub.add_parser("models", help="list the models you can use, or sync pricing/context windows")
-    p.add_argument("--provider", choices=["openai-responses", "anthropic", "openai-chat"],
-                   help="default: the provider of new sessions")
-    p.add_argument("--sync", action="store_true",
-                   help="refresh models.json context windows and pricing from the model catalog (models.dev)")
-    p.add_argument("--catalog-url", help="override the catalog JSON URL for --sync")
-    p.set_defaults(func=cmd_models)
+    p = sub.add_parser("connect", help="set up the model server new sessions use: its address, its key if it has "
+                                       "one, and the model")
+    p.add_argument("address", nargs="?", help="host:port or a URL (asked for when not given; a bare host gets port "
+                   "8080)")
+    p.add_argument("--no-key", action="store_true", help="the server needs no key: do not ask, and remove a saved one")
+    p.set_defaults(func=cmd_connect)
+    sub.add_parser("status", help="show the server, model and key new sessions use").set_defaults(func=cmd_status)
+    sub.add_parser("models", help="list the models the server serves").set_defaults(func=cmd_models)
     p = sub.add_parser("sessions", help="list, export or delete sessions")
     p.add_argument("action", nargs="?", choices=["list", "export", "rm"], default="list")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix is enough)")
@@ -1178,13 +943,11 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_gc)
     sub.add_parser("update", help="update Tenku to its newest release").set_defaults(
         func=cmd_update)
-    p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
-    p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. openrouter, gemini)")
-    p.add_argument("--provider", default=argparse.SUPPRESS, choices=["openai-responses", "anthropic", "openai-chat"])
-    p.add_argument("--api-base", default=argparse.SUPPRESS, help="API base URL")
-    p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the API key")
-    p.add_argument("--model", help=f"model slug (default: preset model, or {CHECK_MODEL} on ChatGPT)")
-    p.add_argument("--effort", default="low", choices=["low", "medium", "high"], help="reasoning effort (default low)")
+    p = sub.add_parser("check", help="live check of the model server with a tiny agent run")
+    p.add_argument("--api-base", default=argparse.SUPPRESS, help="the server's API base URL (default: the one set up)")
+    p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the server's key")
+    p.add_argument("--model", help="model to run (default: the one set up, else the server's first)")
+    p.add_argument("--effort", default=None, help="reasoning effort (default: none sent, the server decides)")
     p.set_defaults(func=cmd_check)
     commands = set(sub.choices)
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
@@ -1202,11 +965,10 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args))
     cwd = Path.cwd()
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
-                                    ("provider", args.provider), ("api_base", args.api_base),
-                                    ("api_key_env", args.api_key_env)) if v}
-    if args.provider == "openai-chat" and not (args.api_base and args.session_model):
-        print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
-              "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)
+                                    ("api_base", args.api_base), ("api_key_env", args.api_key_env)) if v}
+    if args.api_base and not args.session_model:
+        print("--api-base needs --model too: the model to use on that server (`tenku models` lists the set-up "
+              "server's).", file=sys.stderr)
         return 2
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)

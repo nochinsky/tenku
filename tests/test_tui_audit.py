@@ -10,7 +10,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.selection import SelectionState
 
-from fakes import say, send_json, send_sse, stream_events
+from fakes import chat_message, say, text_of, send_json, send_sse, stream_chunks
 from tenku import session, tui
 from repl_driver import Driver, wait_until
 from test_runtime import serve
@@ -31,7 +31,7 @@ def test_killing_part_of_a_paste_removes_the_whole_token_and_yanks_it_intact(tmp
             drv.send("\x19")
             wait_until(lambda: "[Pasted text #1 +30 lines]" in buffer.text)
             drv.turn("")
-            assert body in json.dumps(srv.requests[-1]["input"], ensure_ascii=False).replace("\\n", "\n")
+            assert body in json.dumps(srv.requests[-1]["messages"], ensure_ascii=False).replace("\\n", "\n")
         drv.send("\x03")
         drv.quit()
     finally:
@@ -47,7 +47,7 @@ def test_typing_inside_a_collapsed_paste_preserves_the_original_and_the_new_text
         drv.send("\x1b[D" * 10 + "additional")
         wait_until(lambda: drv.app.prompt.buffer.text == "[Pasted text #1 +30 lines]additional ")
         drv.turn("")
-        sent = srv.requests[0]["input"][-1]["content"][0]["text"]
+        sent = text_of(srv.requests[0]["messages"][-1])
         assert body + "additional" in sent and "[Pasted text" not in sent
         drv.quit()
     finally:
@@ -65,7 +65,7 @@ def test_editor_receives_the_pasted_body_to_edit_not_its_placeholder(tmp_path, m
         drv.send("\x07")
         wait_until(lambda: buffer.text == body + " EDITED")
         drv.turn("")
-        assert srv.requests[0]["input"][-1]["content"][0]["text"].endswith(body + " EDITED")
+        assert text_of(srv.requests[0]["messages"][-1]).endswith(body + " EDITED")
         drv.quit()
     finally:
         srv.close()
@@ -158,7 +158,7 @@ def test_a_leading_space_sends_literal_text_and_absolute_paths_remain_messages(t
     srv, drv = started(tmp_path, [[say("literal")]])
     try:
         drv.turn(text)
-        assert srv.requests[0]["input"][-1]["content"][0]["text"].endswith(text)
+        assert text_of(srv.requests[0]["messages"][-1]).endswith(text)
         assert drv.thread.is_alive() and drv.app.turns_started == 1
         drv.quit()
     finally:
@@ -182,8 +182,7 @@ def test_a_failed_request_returns_all_pending_messages_before_the_draft_and_clea
                 release.wait(10)
                 send_json(self, status, {"error": {"message": "test failure"}})
             else:
-                send_sse(self, stream_events({"id": "recovered", "status": "completed", "model": "fake",
-                                             "output": [say("recovered")], "usage": {}}))
+                send_sse(self, [*stream_chunks(chat_message([say("recovered")]), {}), "[DONE]"])
 
     server, url = serve(Handler)
     session.save_setting("api_base", url)
@@ -215,7 +214,7 @@ def test_a_failed_request_returns_all_pending_messages_before_the_draft_and_clea
         wait_until(lambda: drv.app.prompt.buffer.text == "")
         drv.turn("RECOVER")
         assert len(requests) == 2
-        assert "followup" not in json.dumps(requests[-1]["input"])
+        assert "followup" not in json.dumps(requests[-1]["messages"])
         drv.quit()
     finally:
         release.set()
@@ -224,13 +223,13 @@ def test_a_failed_request_returns_all_pending_messages_before_the_draft_and_clea
 
 
 def test_small_picker_keeps_the_selected_choice_and_cancel_hint_visible():
-    rows = [("Continue with ChatGPT", "Open a browser and finish signing in"),
-            ("Paste an OpenAI API key", "Kept locally, never shown"),
-            ("Paste an Anthropic API key", "Use Claude models"),
-            ("Another service", "OpenRouter, Gemini, a local server")]
+    rows = [("Keep the saved key", "saved as TENKU_API_KEY"),
+            ("Enter another key", "it replaces the saved one"),
+            ("Remove it", "the server needs no key"),
+            ("Use the environment's key", "TENKU_API_KEY is set where Tenku was started")]
     for selected in range(len(rows)):
-        body = plain(tui.picker_body("Set up Tenku", rows, list(range(len(rows))), selected, 40,
-                                    subtitle="Choose how to reach a model service from this terminal.",
+        body = plain(tui.picker_body("The server's API key", rows, list(range(len(rows))), selected, 40,
+                                    subtitle="The server at 127.0.0.1:8080 was started with --api-key.",
                                     hint="↑↓ move · enter select · esc cancel", height=10))
         assert len(body.splitlines()) <= 10
         assert "❯ " + rows[selected][0] in body

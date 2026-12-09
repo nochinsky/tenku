@@ -40,11 +40,12 @@ from rich.text import Text
 
 from tenku import __version__, brand, cli, export, hooks, inputs, kvcache, meter, session, style, tui, usercommands
 from tenku.runtime import auth, providers
-from tenku.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
+from tenku.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part
 from tenku.snapshots import SnapshotError, Snapshots
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 SERVER_EFFORT = "server effort"
+SERVER_MODEL = "server's model"                        # no model named: the server answers with the one it runs
 # the commands as /help groups them; the `/` menu lists them in this order
 COMMAND_GROUPS = [
     ("Conversation", {
@@ -60,17 +61,16 @@ COMMAND_GROUPS = [
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
         "/rename": "give this session a title",
-        "/status": "model, credentials, context and cost of this session",
+        "/status": "model, server, context and tokens of this session",
         "/quit": "leave (Ctrl-D also works)",
     }),
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort of this model: low … max, or server (none sent)",
-        "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
+        "/usage": "this session's tokens, and how fast the server read and wrote them",
     }),
     ("Setup", {
-        "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
-        "/logout": "remove the ChatGPT sign-in or a saved API key",
+        "/connect": "set up the model server: its address, its key, the model",
         "/mcp": "your MCP servers and their tools",
         "/skills": "the skills a new session here is told about",
         "/theme": "dark or light colours, or auto (the terminal's)",
@@ -84,7 +84,6 @@ NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
-LOCAL_SERVER_DOC = "https://github.com/nochinsky/tenku/blob/main/docs/usage.md#providers"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
 ELBOW = INDENT = " │    "                              # tool output and diffs, under the thread
@@ -173,24 +172,14 @@ def viewed_note(viewed: list[dict[str, Any]]) -> str:
     return f"{len(viewed)} image{'s' if len(viewed) != 1 else ''} · {shown}"
 
 
-def cost_text(agent: Agent, long: bool = True) -> str:
-    m = agent.meta
-    if not m.get("cost_known", True) or not m["input_tokens"]:
-        return ""
-    if m.get("auth") == "chatgpt":
-        return f"≈${m['cost_usd']:.2f}" + (" at API prices" if long else "")
-    return f"${m['cost_usd']:.2f}"
-
-
 def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
     cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
-    cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
     return (f"{model_effort(cfg)} · context {used} · "
-            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
+            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}")
 
 
 def context_share(agent: Agent) -> float | None:
@@ -200,8 +189,8 @@ def context_share(agent: Agent) -> float | None:
 
 
 def model_effort(cfg: dict[str, Any]) -> str:
-    """"model · effort", or "model · server effort" when none is sent and the provider's server decides."""
-    return f"{cfg.get('model')} · {cfg.get('reasoning_effort') or SERVER_EFFORT}"
+    """"model · effort", or "model · server effort" when none is sent and the server decides."""
+    return f"{cfg.get('model') or SERVER_MODEL} · {cfg.get('reasoning_effort') or SERVER_EFFORT}"
 
 
 def effort_levels(cfg: dict[str, Any]) -> tuple[str, ...]:
@@ -211,24 +200,17 @@ def effort_levels(cfg: dict[str, Any]) -> tuple[str, ...]:
     known = session.model_info(model)
     if known.get("llamacpp"):                           # the ones its chat template takes, as its /props lists them
         return tuple(str(lv) for lv in known.get("reasoning_levels") or ())
-    if known.get("reasoning_levels"):                   # the service said which ones this model takes
+    if known.get("reasoning_levels"):                   # the server said which ones this model takes
         return tuple(str(lv) for lv in known["reasoning_levels"])
-    provider = str(cfg.get("provider") or providers.RESPONSES)
-    if provider == providers.ANTHROPIC:
-        return () if providers.claude_name(model).startswith(providers.NO_ADAPTIVE_THINKING) else EFFORTS
-    if provider == providers.CHAT:
-        host, _, slug = providers._chat_target(cfg.get("api_base"), model)
-        sent = [providers._chat_effort(e, host, slug) for e in EFFORTS]
-        return () if all(s == sent[0] for s in sent) else EFFORTS
-    return EFFORTS
+    slug = providers._model_slug(model)
+    sent = [providers._chat_effort(e, slug) for e in EFFORTS]
+    return () if all(s == sent[0] for s in sent) else EFFORTS
 
 
 def footer_parts(agent: Agent) -> tuple[str, str]:
-    """The footer around its context bar: model and effort before it, cost and the last reply's speed after."""
+    """The footer around its context bar: model and effort before it, the last reply's speed after."""
     m, cfg = agent.meta, agent.cfg
     after = []
-    if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
-        after.append(cost_text(agent, long=False))
     speed = rate(m.get("last_timings") or {}, "output")
     if speed and (m.get("last_timings") or {}).get("output_tokens", 0) >= MIN_SPEED_TOKENS:
         after.append(f"{speed:.0f} tok/s")
@@ -270,37 +252,20 @@ def server_text(meta: dict[str, Any]) -> str:
 
 
 def key_text(env: str) -> str:
-    """The key a session signs with, named as /status lists the credentials: "NAME saved" or "NAME in the
-    environment" ("" for none)."""
+    """The server's key, named as /status shows it: "NAME saved" or "NAME in the environment" ("" for none)."""
     return f"{env} in the environment" if env and os.environ.get(env) else f"{env} saved" if \
         env and providers.api_key(env) else ""
 
 
-def plan_text(agent: Agent) -> str:
-    """How this session signs its requests: which credential, and the service when it is not the provider's own
-    (a gateway). Its words match /status's list of credentials, so the two never seem to disagree."""
-    provider = str(agent.cfg.get("provider") or "openai-responses")
+def server_line(agent: Agent) -> str:
+    """The server this session talks to and its key: "127.0.0.1:8080 · no API key"."""
+    base = str(agent.cfg.get("api_base") or "")
     env = str(agent.cfg.get("api_key_env") or "")
-    base = str(agent.cfg.get("api_base") or "").rstrip("/")
-    own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
-    via = f" via {urlparse_host(base)}" if base and own and base != own else ""
-    if provider == "anthropic":
-        key = key_text(env)
-        return f"Anthropic API{via} · {key}" if key else "Anthropic API · no key: tenku login anthropic"
-    if provider == "openai-chat":
-        return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
-    kind = agent.meta.get("auth") or ""
-    if kind == "chatgpt" or (not kind and plan_signs(agent.cfg)):
-        return f"Using ChatGPT plan · Manage usage: {auth.USAGE_URL}"
-    if key_text(env):
-        return f"Using {key_text(env)}{via}"
-    if kind == "api_key":
-        return f"Using an API key{via}"
-    return "Not signed in: /login, or set OPENAI_API_KEY"
+    return f"{cli.shown_address(base) if base else 'no server: /connect'} · {key_text(env) or 'no API key'}"
 
 
 def user_item_text(item: Any) -> str:
-    """The text of a message the person sent (any provider's format); "" for other items."""
+    """The text of a message the person sent (a string, or a list of parts with images); "" for other items."""
     if not isinstance(item, dict) or item.get("role") != "user":
         return ""
     content = item.get("content")
@@ -1218,16 +1183,10 @@ class Renderer:
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
-def said_item(provider: str, text: str) -> dict[str, Any] | None:
-    """What the model had written of a reply when it was stopped, as an item of its transcript in *provider*'s
-    format (None for one this does not know): the model reads on from there, as the person saw it."""
-    if provider == providers.RESPONSES:
-        return {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
-    if provider == providers.CHAT:
-        return {"role": "assistant", "content": text}
-    if provider == providers.ANTHROPIC:
-        return {"role": "assistant", "content": [{"type": "text", "text": text}]}
-    return None
+def said_item(text: str) -> dict[str, Any]:
+    """What the model had written of a reply when it was stopped, as an item of its transcript: the model reads on
+    from there, as the person saw it."""
+    return {"role": "assistant", "content": text}
 
 
 class Interactive:
@@ -1288,8 +1247,8 @@ class Interactive:
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
         self.open(session_dir)
-        self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
-        # `tenku "task"`: sent at once, or waiting in the input while the person signs in first
+        self.setup_due = session.setup_problem(self.agent.cfg) is not None   # /connect is offered once
+        # `tenku "task"`: sent at once, or waiting in the input while the person sets up the server first
         self.first = None if self.setup_due else first
         if first and self.setup_due:
             self.prefill = first
@@ -1298,7 +1257,7 @@ class Interactive:
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
-        self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
+        self.agent.connect_hint = "/connect"       # a refused key is fixed from here, without leaving
         self.agent.observer = self.observe
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
@@ -1531,14 +1490,13 @@ class Interactive:
 
     def print_banner(self, c: Console) -> None:
         """The logo's f with the name and the slogan beside it, then what this session is: the model and the
-        sign-in, and the folder. Where the row is too short the sign-in goes first, then the provider: the model is
-        what a glance is for. A long folder keeps its end, which is what tells it apart."""
-        cfg, plan = self.agent.cfg, plan_text(self.agent).split(" · Manage")[0].removeprefix("Using ")
-        provider = str(cfg.get("provider") or "openai-responses")
+        server, and the folder. Where the row is too short the server goes first: the model is what a glance is for.
+        A long folder keeps its end, which is what tells it apart."""
+        cfg = self.agent.cfg
         drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the mark needs braille, and some room
         room = c.width - (brand.WIDTH + 5 if drawn else 2) - 1
         parts = [model_effort(cfg)]
-        extra = ([provider] if provider != "openai-responses" else []) + [plan]
+        extra = [server_line(self.agent)]
         while extra and tui.get_cwidth(" · ".join(parts + extra)) > room:
             extra.pop()
         about = Text(" · ".join(parts + extra), style="dim")
@@ -1585,9 +1543,9 @@ class Interactive:
                              + (f" · {share:.0%} context" if share else "") + (f" · {tail}" if tail else ""))
 
     def refresh_models_later(self) -> None:
-        """Bring the session's context window up to date in the background: from the ChatGPT plan's model list
-        once a day, and from a llama.cpp server at every start, since the context it runs a model with and the
-        efforts it takes are its own settings, which change when it is restarted with others."""
+        """Bring the session's context window up to date in the background from a llama.cpp server at every start,
+        since the context it runs a model with and the efforts it takes are its own settings, which change when it
+        is restarted with others."""
         cfg = dict(self.agent.cfg)
         model = str(cfg.get("model") or "")
 
@@ -1595,7 +1553,7 @@ class Interactive:
             try:
                 if session.model_info(model).get("llamacpp"):
                     key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
-                    session.refresh_models(key, str(cfg["api_base"]), providers.CHAT, timeout=cli.SERVER_TIMEOUT_S)
+                    session.refresh_models(key, str(cfg["api_base"]), timeout=cli.SERVER_TIMEOUT_S)
                     window = session.model_info(model).get("context_window")   # None: not known, not guessed
                     if not self.agent.cfg.get("server_progress") and self.agent.cfg.get("model") == model:
                         self.set_session_config("server_progress", True)     # a session from before 0.6.0
@@ -1603,14 +1561,11 @@ class Interactive:
                     if levels is not None and levels != self.agent.cfg.get("reasoning_levels") \
                             and self.agent.cfg.get("model") == model:
                         self.set_session_config("reasoning_levels", levels)   # the server was restarted
-                elif plan_signs(cfg) and session.models_stale():    # the ChatGPT token goes to OpenAI only
-                    session.refresh_models(auth.Store().access_token(), str(cfg["api_base"]))
-                    window = session.context_window(model) or cfg.get("context_window")
                 else:
                     return
                 if window != self.agent.cfg.get("context_window") and self.agent.cfg.get("model") == model:
                     self.set_session_config("context_window", window)
-            except Exception:  # noqa: BLE001  (offline, signed out, the server is off: what is known stays)
+            except Exception:  # noqa: BLE001  (the server is off or refuses the key: what is known stays)
                 pass
         threading.Thread(target=work, name="tenku-models", daemon=True).start()
 
@@ -1645,9 +1600,8 @@ class Interactive:
         """The line left in the terminal: what the session used, and how to come back to it."""
         m = self.agent.meta
         used = [f"{kfmt(m['input_tokens'])} in · {kfmt(m['output_tokens'])} out"] if m.get("input_tokens") else []
-        cost = cost_text(self.agent, long=False)
         kept = [f"the server's cache kept ({kfmt(self.cache_saved)} tokens)"] if self.cache_saved else []
-        return " · ".join(["Session saved", *used, *([cost] if cost else []), *kept,
+        return " · ".join(["Session saved", *used, *kept,
                            f"tenku -c resumes it here (or --resume {self.dir.name})"])
 
     def restore_server_cache(self) -> None:
@@ -1700,9 +1654,9 @@ class Interactive:
         # inline, output from the working thread appears above the input; on the full screen it goes to the log
         with patch_stdout(raw=True) if self.log is None else contextlib.nullcontext():
             while True:
-                if self.setup_due:                      # nothing to sign a request with: offer the ways to get it
+                if self.setup_due:                      # no server or model yet: ask for them
                     self.setup_due = False
-                    self.login()
+                    self.connect()
                     continue
                 prefill, self.prefill = self.prefill, ""
                 try:
@@ -1798,9 +1752,9 @@ class Interactive:
             self.say(f"No command {cmd}.{meant} /help lists them; a space first sends it to the model.", "warn")
             self.prefill = stripped                   # to correct: a guess put there, Enter would run it (/quit)
             return None
-        if not self.busy and session.credentials_problem(self.agent.cfg):
-            self.prefill = text                       # the message waits in the input while the person signs in
-            if self.login():
+        if not self.busy and session.setup_problem(self.agent.cfg):
+            self.prefill = text                       # the message waits in the input while the server is set up
+            if self.connect():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
         model_text, images, labels, problems = self.compose(model_text or text)
@@ -1994,7 +1948,7 @@ class Interactive:
             self.agent.tools_gate = None
             # what the person read of a stopped reply is what the model goes on from
             cut = self._said.strip() if len(self.agent.items) == self._said_at else ""
-            kept = said_item(self.agent.provider.name, cut) if cut else None
+            kept = said_item(cut) if cut else None
             if kept:
                 self.agent.journal("assistant", text=cut)
             self.agent.interrupted()
@@ -2085,7 +2039,7 @@ class Interactive:
         """Pick the effort for the session's model. Nothing is preselected but what was picked for it before; with
         nothing picked, "server" (none sent) is, which is also what Esc leaves."""
         current = str(self.agent.cfg.get("reasoning_effort") or "server")
-        about = {"server": "none sent: the provider's server decides"}
+        about = {"server": "none sent: the server decides"}
         pick = self.select(f"Reasoning effort for {self.agent.cfg.get('model')}",
                            [(e, "current" if e == current else about.get(e, "")) for e in choices],
                            initial=choices.index(current) if current in choices else len(choices) - 1,
@@ -2120,12 +2074,12 @@ class Interactive:
         finally:
             self.asking = None
 
-    def secret(self, title: str, subtitle: str = "") -> str | None:
+    def secret(self, title: str, subtitle: str = "", empty: str | None = None) -> str | None:
         """Something typed without being shown (an API key). It is returned to the caller and kept nowhere here."""
         self.asking = title
         try:
             return tui.secret(title, style=self.style, subtitle=subtitle, input=self.pt_input, output=self.pt_output,
-                              log=self.log)
+                              log=self.log, empty=empty)
         finally:
             self.asking = None
 
@@ -2314,26 +2268,6 @@ class Interactive:
             return Group(table, Text(""), Text("Keys", style="title"), Padding(grid, (0, 0, 0, 2)))
         self.renderer.info(Deferred(build))
 
-    def credentials(self) -> list[str]:
-        """Every credential Tenku could use, by name only: the sign-in, and keys saved or in the environment;
-        the one this session signs with is marked."""
-        store = auth.Store()
-        acct = store.active()
-        found = []
-        chatgpt = self.agent.meta.get("auth") == "chatgpt" or plan_signs(self.agent.cfg)
-        env = str(self.agent.cfg.get("api_key_env") or "")
-        if acct and acct.get("refresh_token"):
-            found.append(f"ChatGPT sign-in ({acct.get('email') or acct.get('subject')})"
-                         + ("" if acct.get("plan_usage") else ", plan usage not enabled") + (" (in use)" * chatgpt))
-        saved = store.api_keys()
-        for name in sorted({v[2] for v in cli.KEY_SERVICES.values()} | set(saved)):
-            used = " (in use)" if name == env and not chatgpt else ""
-            if os.environ.get(name):
-                found.append(f"{name} in the environment{used}")
-            elif name in saved:
-                found.append(f"{name} saved{used}")
-        return found
-
     def status(self) -> None:
         from tenku import mcp
         m, cfg = self.agent.meta, self.agent.cfg
@@ -2343,14 +2277,12 @@ class Interactive:
         window = cfg.get("context_window")
         used = m["last_context_tokens"]
         cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
-        grid.add_row("Model", f"{model_effort(cfg)} · {cfg.get('provider') or 'openai-responses'}")
-        grid.add_row("Account", plan_text(self.agent))
-        grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
+        grid.add_row("Model", model_effort(cfg))
+        grid.add_row("Server", server_line(self.agent))
         grid.add_row("Context", f"{used:,} tokens" + (f" of {window:,} ({100 * used / window:.0f}%)" if window else ""))
         grid.add_row("This session", f"model calls {m['model_calls']} · tool calls {m['tool_calls']} · context edits "
                                      f"{m['transcript_edits']}")
-        grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}" +
-                     (f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""))
+        grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}")
         servers = len(mcp.servers(session.load_settings()))
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
@@ -2376,12 +2308,11 @@ class Interactive:
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
                                        subtitle="Used for this session and new ones · type a name the list "
                                                 "does not have to use it",
-                                       typed=("Use “{}”", "a name the service did not list"))
+                                       typed=("Use “{}”", "a name the server did not list"))
                     # a typed name was asked for as it is: not asked about again
                     arg = pick if isinstance(pick, str) else models[pick] if pick is not None else ""
                     if isinstance(pick, str):
-                        self.model_cache.setdefault(
-                            (self.agent.cfg.get("provider"), self.agent.cfg.get("api_base")), []).append(pick)
+                        self.model_cache.setdefault(models_key(self.agent.cfg), []).append(pick)
                 else:
                     self.say("/model NAME switches to another model.", "dim")
             elif arg != self.agent.cfg.get("model"):
@@ -2389,9 +2320,9 @@ class Interactive:
                 known = self.models()
                 if known and arg not in known:
                     close = difflib.get_close_matches(arg, known, n=3, cutoff=0.4)
-                    rows = [(m, "") for m in close] + [(f"Use {arg} anyway", "the service did not list it"),
+                    rows = [(m, "") for m in close] + [(f"Use {arg} anyway", "the server did not list it"),
                                                        ("Keep " + str(self.agent.cfg["model"]), "")]
-                    pick = self.select(f"{arg} is not a model this service lists", rows,
+                    pick = self.select(f"{arg} is not a model this server lists", rows,
                                        subtitle="Did you mean one of these?" if close else "")
                     arg = (close[pick] if pick is not None and pick < len(close)
                            else arg if pick == len(close) else "")
@@ -2514,18 +2445,13 @@ class Interactive:
         elif cmd == "/usage":
             m = self.agent.meta
             cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
-            cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""
             calls = m["model_calls"]
             self.say(f"This session: {calls} model call{'s' * (calls != 1)} · in {m['input_tokens']:,}{cached} · "
-                     f"out {m['output_tokens']:,}{cost}")
+                     f"out {m['output_tokens']:,}")
             if server_text(m):
                 self.say(server_text(m), "dim")
-            if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
-                self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
-        elif cmd == "/login":
-            self.login()
-        elif cmd == "/logout":
-            self.logout()
+        elif cmd == "/connect":
+            self.connect()
         elif cmd == "/mcp":
             self.mcp(arg)
         elif cmd == "/diff":
@@ -2535,177 +2461,67 @@ class Interactive:
         return None
 
     def permissions(self) -> dict[str, Any]:
-        """The boundary this session runs in, for a session that takes its place (/new, a new sign-in)."""
+        """The boundary this session runs in, for a session that takes its place (/new)."""
         return {k: self.agent.cfg.get(k) for k in PERMISSION_KEYS if k in self.agent.cfg}
 
-    # ---- signing in and out ---------------------------------------------------------------------------------------- #
-    def login(self) -> bool:
-        """The ways to give Tenku something to sign its requests with, as a list to pick from. Returns whether
-        this session has it afterwards."""
-        missing = session.credentials_problem(self.agent.cfg) is not None
-        rows = [("Continue with ChatGPT", "your Plus or Pro plan; opens the browser"),
-                ("Paste an OpenAI API key", "kept in auth.json, never shown"),
-                ("Paste an Anthropic API key", "for Claude models; kept the same way"),
-                ("Another service: OpenRouter, Gemini, llama.cpp", "or another local server")]
-        pick = self.select("Set up Tenku" if missing else "Sign in", rows, filterable=False,
-                           subtitle=("Nothing to sign requests with yet. " if missing else "")
-                           + "Pick how the model is reached; /login brings this list back.")
-        if pick == 3:
-            other = [k for k in cli.KEY_SERVICES if k not in ("openai", "anthropic")]
-            presets = {k: session.SERVICES.get(k, {}) for k in other}     # a local server shows its address
-            rows = [(cli.KEY_SERVICES[k][0], str(presets[k].get("model") or presets[k].get("api_base") or ""))
-                    for k in other]
-            rows.append(("Another local server", "vLLM, Ollama: how to set one up"))
-            got = self.select("Which service?", rows, subtitle="Its API key is asked for next and kept in auth.json.")
-            if got is None:
-                return not missing
-            if got < len(other):
-                self.login_key(other[got], default=True)
-                return self.adopt_credentials()
-            self.say("A server that speaks the OpenAI Chat Completions API (vLLM, Ollama) is named in "
-                     f"{short_path(session.settings_path())}: \"provider\": \"openai-chat\" and \"api_base\", its "
-                     "address with /v1. `tenku login --key-env NAME` saves its key, if it has one.\n"
-                     f"How to: docs/usage.md · {LOCAL_SERVER_DOC}")
+    # ---- the model server ------------------------------------------------------------------------------------------ #
+    def connect(self) -> bool:
+        """Set up the model server: where it listens, its key if it was started with one, and the model. New
+        sessions use it, and so does this one. Returns whether this session can call a model afterwards."""
+        missing = session.setup_problem(self.agent.cfg) is not None
+        got = self.ask("Model server", ("No model server is set up yet. " if missing else "")
+                       + "Where yours listens (llama.cpp, vLLM, Ollama, LM Studio, ...): host:port or a URL. Enter "
+                       "keeps the one shown.",
+                       default=cli.shown_address(session.saved_api_base() or session.DEFAULT_API_BASE))
+        if got is None:
+            self.say("Nothing was changed." + (" /connect asks again." if missing else ""), "dim")
             return not missing
-        if pick == 0:
-            self.login_chatgpt()
-        elif pick in (1, 2):
-            self.login_key(("openai", "anthropic")[pick - 1])
-        ready = self.adopt_credentials() if pick is not None else not missing
-        if missing and not ready:
-            self.say("Nothing to sign requests with yet: /login brings the choices back.", "warn")
-        return ready
-
-    def login_chatgpt(self) -> None:
-        store = auth.Store()
-        hint = cli.remote_sign_in()
-
-        def notify(text: str) -> None:
-            words, _, url = text.partition("\n")
-            self.say(words)
-            # The link as one line of its own with nothing before it: copied from the screen, it still opens.
-            self.c.print(Text(url, style="accent"), overflow="fold", crop=False)
-            if url and self.prompt is not None:
-                tui.copy_to_clipboard(url, self.prompt.app.output)
-                self.say("The link is on the clipboard too.", "dim")
-            if hint:
-                self.say(hint, "warn")
-
         try:
-            done, got = self.wait("Waiting for the sign-in in your browser",
-                                  lambda: auth.login(store, notify=notify,
-                                                     open_browser=(lambda url: None) if hint else None))
-        except auth.AuthError as exc:
-            self.say(f"Sign-in failed: {exc}", "err")
-            return
-        if not done:
-            self.say("Stopped waiting for the browser; nothing was changed.", "dim")
-            return
-        acct, first = got
-        if not acct.get("plan_usage"):
-            self.say("Plan usage was not granted, so Tenku cannot use your ChatGPT plan with this sign-in. "
-                     "/login again and allow it, or save an API key.", "warn")
-            return
-        self.say(f"Signed in with ChatGPT as {acct.get('email') or acct.get('subject')}.", "ok")
-        if first:
-            self.say("You're using your ChatGPT plan — Tenku's requests count toward your ChatGPT plan "
-                     f"usage. Manage usage: {auth.USAGE_URL}", "bold")
-
-    def login_key(self, service: str, default: bool = False) -> None:
-        """Ask for an API key without showing it and save it in auth.json: it goes from the masked field to the
-        store and is never printed, logged or put in the input's history. *default*: the service was picked by
-        name, so new sessions use it without a second question."""
-        label, provider, name = cli.KEY_SERVICES[service]
-        preset = session.SERVICES.get(service) or {}
-        address = None
-        if preset.get("ask_api_base"):                # a server of your own: where it is comes first
-            got = self.ask(f"{label} server address", "Where the server listens: host:port or a URL. Enter keeps "
-                           "the one shown.", default=cli.shown_address(session.saved_api_base(name)
-                                                                         or preset["api_base"]))
-            if got is None:
-                self.say("Nothing was changed.", "dim")
-                return
-            try:
-                address = cli.server_address(got)
-            except ValueError:
-                self.say(f"{got} is not an address like 192.168.1.20:8080 or http://127.0.0.1:8080.", "err")
-                return
-        where = short_path(auth.Store().path)
-        key = self.secret(f"{label} API key", f"Paste or type it; it is not shown. It is saved in {where}, which "
-                                              "only your account can read.")
-        if not key:
-            self.say("No key given; nothing was saved.", "dim")
-            return
-        said, other_default = cli.save_key(label, provider, name, key, default=default, service=service,
-                                           choose=self.choose_model, api_base=address, run=self.network)
-        del key
-        self.say(f"{label} API key saved in {where}.", "ok")
-        for line in said[1:]:
-            self.say(line, "warn" if line.startswith(("Could not reach", "The server at")) else "dim")
-        if os.environ.get(name):
-            self.say(f"{name} is set in the environment and comes first; the saved key is used when it is not.", "dim")
-        if other_default and self.select(f"Use {label} for new sessions?", [
-                ("Yes", f"new sessions use {label} and its models"),
-                ("No", f"keep the provider you have; `tenku --provider {provider}` uses this key")],
-                filterable=False) == 0:
-            extra, _ = cli.preset_extra(service, provider, self.choose_model, address, self.network)
-            dropped = session.set_default_provider(str(provider), extra)
-            where = short_path(session.settings_path())
-            gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""
-            self.say(f"New sessions use {label}{gone}.", "dim")
-
-    def adopt_credentials(self) -> bool:
-        """After a sign-in: can this session use it? One that has not said anything yet and was made for another
-        provider gives way to a session for the provider new sessions now use, in the same folder."""
-        if session.credentials_problem(self.agent.cfg) is None:
-            return True
-        if self.agent.items or self.busy:
-            return False
-        before = self.dir
-        d = session.create(self.cwd, interactive=True, overrides=self.permissions())
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
-        usable = session.credentials_problem(cfg) is None
-        discard(before if usable else d)
-        if usable:
-            self.open(d)
-            self.say(f"This session now uses {cfg.get('model')} ({cfg.get('provider')}).", "dim")
-        return usable
-
-    def logout(self) -> None:
-        """Remove a credential: the one there is, or the one picked when there are several."""
+            address = cli.server_address(got)
+        except ValueError:
+            self.say(f"{got} is not an address like 192.168.1.20:8080 or http://127.0.0.1:8080.", "err")
+            return not missing
+        env = cli.key_env()
         store = auth.Store()
-        acct = store.active()
-        found: list[tuple[str, str, str]] = []            # (what to remove, label, detail)
-        if acct and acct.get("refresh_token"):
-            found.append(("chatgpt", "ChatGPT sign-in", str(acct.get("email") or "")))
-        for name in sorted(store.api_keys()):
-            service = next((v[0] for v in cli.KEY_SERVICES.values() if v[2] == name), None)
-            found.append((name, f"{service} API key" if service else f"API key {name}", f"saved as {name}"))
-        if not found:
-            self.say("Nothing to remove: no ChatGPT sign-in and no saved API key."
-                     + (" A key in the environment is not Tenku's to remove." if self.credentials() else ""), "dim")
-            return
-        chosen = found
-        if len(found) > 1:
-            rows = [(label, detail) for _, label, detail in found]
-            rows.append(("All of them", "the sign-in and every saved key"))
-            pick = self.select("Remove which credential?", rows, filterable=False,
-                               subtitle="It is removed from auth.json; a key in the environment is not touched.")
+        where = short_path(store.path)
+        key, forget = "", False
+        if env in store.api_keys():
+            pick = self.select("The server's API key", [("Keep the saved key", f"saved as {env}"),
+                                                        ("Enter another key", "it replaces the saved one"),
+                                                        ("Remove it", "the server needs no key")], filterable=False)
             if pick is None:
-                return
-            chosen = found if pick == len(found) else [found[pick]]
-        for what, label, _ in chosen:
-            if what == "chatgpt":
-                done, revoked = self.wait("Revoking the ChatGPT sign-in", lambda: auth.logout(store))
-                self.say("Signed out of ChatGPT." if done and revoked else
-                         "Signed out of ChatGPT here; revocation was not confirmed." if done else
-                         "Still revoking the ChatGPT sign-in in the background.")
-            else:
-                store.set_api_key(what, None)
-                self.say(f"Removed the saved {label}." + (f" {what} is still set in the environment and stays in use."
-                                                           if os.environ.get(what) else ""))
-        if session.credentials_problem(self.agent.cfg):
-            self.say("This session has nothing to sign requests with now: /login.", "warn")
+                self.say("Nothing was changed.", "dim")
+                return not missing
+            forget = pick == 2
+            if pick == 1:
+                key = self.secret("API key", f"Paste or type it; it is not shown. It is saved in {where}, which only "
+                                             "your account can read.")
+                if key is None:
+                    self.say("Nothing was changed.", "dim")
+                    return not missing
+        else:
+            typed = self.secret("API key", "Only if the server was started with one (--api-key); Enter for none. It "
+                                           f"is not shown, and is saved in {where}, which only your account can read.",
+                                empty="")
+            if typed is None:
+                self.say("Nothing was changed.", "dim")
+                return not missing
+            key = typed
+        extra, said = cli.connect_server(address, key, forget_key=forget, choose=self.choose_model, run=self.network)
+        del key
+        for line in said:
+            self.say(line, "warn" if line.startswith(("Could not reach", "The server at")) else "dim")
+        if os.environ.get(env):
+            self.say(f"{env} is set in the environment and comes first; the saved key is used when it is not.", "dim")
+        if not self.busy:                           # this session goes on with the new server and model
+            for k in ("api_base", "api_key_env", "model"):
+                if extra.get(k):
+                    self.set_session_config(k, extra[k])
+            if extra.get("model"):
+                for k, value in session.model_changes(self.agent.cfg, str(extra["model"])).items():
+                    self.set_session_config(k, value)
+            self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        return session.setup_problem(self.agent.cfg) is None
 
     # ---- /mcp, /diff, /copy ---------------------------------------------------------------------------------------- #
     def mcp(self, arg: str = "") -> None:
@@ -2922,9 +2738,9 @@ class Interactive:
             return
 
     def models(self) -> list[str]:
-        """The models to pick from. A service's list can take seconds: the screen says it is being fetched (and
-        what is typed meanwhile does not end up in the picker's filter); it is fetched once per API."""
-        key = (self.agent.cfg.get("provider"), self.agent.cfg.get("api_base"))
+        """The models to pick from. A server's list can take seconds: the screen says it is being fetched (and
+        what is typed meanwhile does not end up in the picker's filter); it is fetched once per server."""
+        key = models_key(self.agent.cfg)
         if self.model_cache.get(key):
             return self.model_cache[key]
         if models_key(self.agent.cfg) in _models_seen:           # fetched at the start, in the background
@@ -2933,7 +2749,7 @@ class Interactive:
         try:
             done, got = self.wait("Listing the models", lambda: list_models(self.agent.cfg))
         except Exception as exc:  # noqa: BLE001
-            self.say(str(exc) if isinstance(exc, LookupError) else f"Could not list models: {exc}", "err")
+            self.say(f"Could not list models: {exc}", "err")
             return []
         if not done:
             return []
@@ -2963,13 +2779,11 @@ _models_lock = threading.Lock()
 
 
 def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
-    return (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
-            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
+    return (str(cfg.get("api_base") or ""), str(cfg.get("api_key_env") or ""))
 
 
 def list_models(cfg: dict[str, Any]) -> list[str]:
-    """The models a session with this config can switch to, fetched now (and kept for models_now). Raises
-    LookupError (with what to do) without a key."""
+    """The models a session with this config can switch to, fetched now (and kept for models_now)."""
     got = _fetch_models(cfg)
     with _models_lock:
         _models_seen[models_key(cfg)] = (time.time(), list(got))
@@ -2997,7 +2811,7 @@ def warm_models(cfg: dict[str, Any]) -> None:
     def fetch() -> None:
         try:
             list_models(cfg)
-        except Exception:  # noqa: BLE001  (no key, no network: the picker says so when it is opened)
+        except Exception:  # noqa: BLE001  (the server is off or refuses the key: the picker says so when opened)
             pass
         finally:
             with _models_lock:
@@ -3006,32 +2820,10 @@ def warm_models(cfg: dict[str, Any]) -> None:
 
 
 def _fetch_models(cfg: dict[str, Any]) -> list[str]:
-    provider = str(cfg.get("provider") or "openai-responses")
-    official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
-    if provider == "openai-responses" and official and plan_signs(cfg):
-        token = auth.Store().access_token()
-        try:
-            session.refresh_models(token, cfg["api_base"])     # keeps context windows current
-        except Exception:  # noqa: BLE001
-            pass
-        return [m["slug"] for m in auth.list_models(token, cfg["api_base"])]
-    key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
-    if provider == "anthropic":
-        if not key:
-            raise LookupError("No Anthropic API key: `tenku login anthropic` saves one "
-                              f"(or set ${cfg.get('api_key_env')}).")
-        return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider)]
-    can_list = key or provider == "openai-chat" or cfg.get("auth") == "none"
-    return [m["slug"] for m in auth.list_models(key, cfg["api_base"])] if can_list else []
-
-
-def discard(d: Path) -> None:
-    """Remove a session that was never used, with its call trace."""
-    import shutil
-
-    from tenku.runtime import calltrace
-    shutil.rmtree(d, ignore_errors=True)
-    shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
+    if not cfg.get("api_base"):
+        return []
+    key = providers.api_key(str(cfg.get("api_key_env") or "")) or ""
+    return [str(m["slug"]) for m in session.refresh_models(key, str(cfg["api_base"])) if m.get("slug")]
 
 
 def file_changes(snaps: Snapshots, commit: str, path: str = "") -> tuple[list[tuple[str, str, str, str]], str]:
@@ -3101,18 +2893,14 @@ def code_blocks(text: str) -> list[tuple[str, str]]:
 def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tuple[str, str]]:
     rows = []
     for s in found:
-        m = s.get("meta") or {}
-        cost = ""
-        if m.get("cost_known", True) and float(m.get("cost_usd") or 0) >= 0.01:
-            cost = f" · {'≈' if m.get('auth') == 'chatgpt' else ''}${float(m.get('cost_usd') or 0):.2f}"
         calls = f"{s['turns']} call{'s' * (s['turns'] != 1)}"
         title = s["title"] or "(no title)"
         if folders:                                  # the folder first, and a title short enough to leave it room
             where = short_path(Path(str(s.get("cwd") or "?")))
             where = where if len(where) <= 40 else "…" + where[-39:]          # its end tells folders apart
-            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['updated'])} · {calls}{cost}"))
+            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['updated'])} · {calls}"))
         else:
-            rows.append((title, f"{tui.ago(s['updated'])} · {calls}{cost}"))
+            rows.append((title, f"{tui.ago(s['updated'])} · {calls}"))
     return rows
 
 
@@ -3151,7 +2939,7 @@ class JsonEvents:
         pass
 
 
-JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
+JSON_SCHEMA = 2          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
@@ -3176,7 +2964,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         else:
             agent.start()
             agent.cfg.update(overrides or {})
-            problem = session.credentials_problem(agent.cfg)
+            problem = session.setup_problem(agent.cfg)
             if problem:
                 console.print(Text(problem))
                 if json_out is not None:
@@ -3184,7 +2972,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                                    "session": str(session_dir)})
                 return 2, ""
             status, summary = agent.submit(message)       # leaves the session idle, for the next message
-            rc = 1 if status in ("error", "stopped_usage_limit") else 0
+            rc = 1 if status == "error" else 0
     except KeyboardInterrupt:
         renderer.settle(finished=False)
         renderer.close_line()
@@ -3198,7 +2986,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         renderer.emit({"type": "result", "status": status, "summary": summary,
                        "session": str(session_dir), "model": agent.cfg.get("model"),
                        "usage": {k: meta.get(k) for k in ("model_calls", "tool_calls", "input_tokens", "cached_tokens",
-                                                          "cache_write_tokens", "output_tokens", "cost_usd")}})
+                                                          "cache_write_tokens", "output_tokens")}})
         return rc, ""
     renderer.gap("done")
     # one line, which the terminal wraps if it must: rich broke it before "session", leaving a " ·" at the end

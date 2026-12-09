@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler
 
 import pytest
 
-from fakes import load_runtime, make_session, meta, say, send_json, send_sse, stream_events
+from fakes import chat_message, load_runtime, make_session, meta, say, send_json, send_sse, stream_chunks
 from tenku import cli, session
 from test_runtime import serve
 
@@ -49,18 +49,17 @@ def run_against(tmp_path, handler, **config):
 
 @pytest.mark.parametrize("status, body, expected", [
     (401, {"error": {"message": "Incorrect API key provided: sk-te****1234.", "code": "invalid_api_key"}},
-     ["did not accept the API key (HTTP 401): Incorrect API key provided", "$OPENAI_API_KEY", "tenku login"]),
-    (402, {"error": {"message": "Add credits at https://example.com/credits", "code": 402}},
-     ["no credit or quota left (HTTP 402): Add credits at https://example.com/credits"]),
+     ["did not accept the API key (HTTP 401): Incorrect API key provided", "--api-key", "`tenku connect`",
+      "$TENKU_API_KEY"]),
     (403, [{"error": {"message": "User location is not supported.", "status": "FAILED_PRECONDITION"}}],
      ["refused the request (HTTP 403): User location is not supported."]),
     (404, {"error": {"message": "The model `x` does not exist.", "code": "model_not_found"}},
      ["does not know the model", "/model"]),
-    # LiteLLM wraps the service's own body in its message, with blank lines and a note of its own
-    (402, {"error": {"message": 'litellm.APIError: APIError: OpenAIException - {"error":{"message":"You have '
-                                'exceeded your monthly quota","code":"quota_exceeded"}}\n\n\nLiteLLM: model group '
-                                "'gw/gpt@x' failed with the error above. No fallback was attempted."}},
-     ["no credit or quota left (HTTP 402): You have exceeded your monthly quota."]),
+    # LiteLLM in front of the servers wraps the server's own body in its message, with a note of its own
+    (400, {"error": {"message": 'litellm.APIError: APIError: OpenAIException - {"error":{"message":"top_k must be '
+                                'a positive integer","code":400}}\n\n\nLiteLLM: model group '
+                                "'local/qwen' failed with the error above. No fallback was attempted."}},
+     ["answered HTTP 400: top_k must be a positive integer."]),
 ])
 def test_a_rejected_call_is_told_in_words_with_the_services_own_message(tmp_path, status, body, expected):
     hits = []
@@ -103,19 +102,20 @@ def test_no_answer_at_all_says_so_without_a_python_repr(tmp_path):
 
 def test_headless_errors_go_to_stderr_and_json_still_ends_with_a_result(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["-p", "hi", "--json"]) == 2                       # no credentials: nothing is sent
+    assert cli.main(["-p", "hi", "--json"]) == 2                       # no server set up: nothing is sent
     last = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert last["type"] == "result" and last["status"] == "error" and "OPENAI_API_KEY" in last["summary"]
+    assert last["type"] == "result" and last["status"] == "error" and "tenku connect" in last["summary"]
     server, url = serve(failing(401, {"error": {"message": "bad key"}}, []))
     try:
         session.save_setting("api_base", url)
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        session.save_setting("model", "local")
+        monkeypatch.setenv("TENKU_API_KEY", "wrong")
         assert cli.main(["-p", "hi"]) == 1
     finally:
         server.shutdown()
         server.server_close()
     out = capsys.readouterr()
-    assert out.out == "" and "did not accept the API key (HTTP 401): bad key. Check" in out.err
+    assert out.out == "" and "did not accept the API key (HTTP 401): bad key. Run `tenku connect`" in out.err
 
 
 def test_a_reply_cut_off_and_retried_is_on_the_screen_once(tmp_path):
@@ -132,11 +132,9 @@ def test_a_reply_cut_off_and_retried_is_on_the_screen_once(tmp_path):
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             hits.append(1)
-            reply = {"id": "r1", "status": "completed", "model": "fake",
-                     "usage": {"input_tokens": 1, "output_tokens": 1},
-                     "output": [say("Hello there, the first paragraph.\n\nAnd the second one.")]}
-            events = list(stream_events(reply))
-            send_sse(self, events[:-2] if len(hits) == 1 else events)
+            msg = chat_message([say("Hello there, the first paragraph.\n\nAnd the second one.")])
+            chunks = [*stream_chunks(msg, {"prompt_tokens": 1, "completion_tokens": 1}), "[DONE]"]
+            send_sse(self, chunks[:1] if len(hits) == 1 else chunks)       # the first stream breaks after the text
 
     server, url = serve(Handler)
     log = tui.ScreenLog()

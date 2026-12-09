@@ -9,7 +9,7 @@ import time
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeModel, call, say
 from tenku import session, tui, ui
 from tenku.inputs import FileIndex
 from repl_driver import Driver, wait_until
@@ -70,7 +70,7 @@ def test_your_own_command_shows_most_of_its_output():
 
 
 def test_context_says_whether_it_was_edited(tmp_path, monkeypatch):
-    srv = FakeResponses([[say("Hi.")]])
+    srv = FakeModel([[say("Hi.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -101,22 +101,21 @@ def test_a_command_typed_while_a_command_runs_leaves_its_line_to_finish():
     assert text.count("sleep 15") <= 1                       # not printed again under the command
 
 
-def test_usage_tells_this_sessions_use_and_names_the_chatgpt_page_only_with_that_sign_in(tmp_path):
-    srv = FakeResponses([[say("Hi.")]])
+def test_usage_tells_this_sessions_use(tmp_path):
+    srv = FakeModel([[say("Hi.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.turn("hello")
         drv.send("/usage\r")
         wait_until(lambda: "This session: 1 model call ·" in drv.out, what="the usage line")
-        assert "chatgpt.com" not in drv.out                        # signed in with a key, not with ChatGPT
         drv.quit()
     finally:
         srv.close()
 
 
 def test_esc_esc_clears_the_input_and_up_brings_it_back(tmp_path):
-    srv = FakeResponses([])
+    srv = FakeModel([])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -139,7 +138,7 @@ def test_esc_esc_clears_the_input_and_up_brings_it_back(tmp_path):
 
 
 def test_messages_a_stop_left_unsent_go_back_into_the_input_before_what_is_typed(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    srv = FakeModel([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -164,7 +163,7 @@ def test_messages_a_stop_left_unsent_go_back_into_the_input_before_what_is_typed
 
 
 def test_up_on_an_empty_input_takes_back_a_queued_message_before_the_model_reads_it(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 3")], [say("done")]])
+    srv = FakeModel([[call("bash", 1, command="echo $$ > pid; sleep 3")], [say("done")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -184,11 +183,11 @@ def test_up_on_an_empty_input_takes_back_a_queued_message_before_the_model_reads
         drv.quit()
     finally:
         srv.close()
-    assert len(srv.requests) == 2 and "oops, not this" not in json.dumps(srv.requests[1]["input"])
+    assert len(srv.requests) == 2 and "oops, not this" not in json.dumps(srv.requests[1]["messages"])
 
 
 def test_ctrl_r_searches_what_was_sent_and_puts_the_pick_in_the_input(tmp_path):
-    srv = FakeResponses([[say("one")], [say("two")]])
+    srv = FakeModel([[say("one")], [say("two")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -221,7 +220,7 @@ def test_ctrl_g_writes_the_message_in_the_editor_and_shift_enter_is_a_new_line(t
     editor.write_text('#!/bin/sh\nprintf "first line\\nwritten in the editor\\n" > "$1"\n')
     editor.chmod(0o755)
     monkeypatch.setenv("VISUAL", str(editor))
-    srv = FakeResponses([])
+    srv = FakeModel([])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -247,7 +246,7 @@ def test_ctrl_g_writes_the_message_in_the_editor_and_shift_enter_is_a_new_line(t
 def test_a_failing_command_is_said_and_a_typo_is_not_turned_into_another_command(tmp_path, monkeypatch):
     monkeypatch.setenv("EDITOR", "no-such-editor-anywhere")
     monkeypatch.delenv("VISUAL", raising=False)
-    srv = FakeResponses([[say("hi")]])
+    srv = FakeModel([[say("hi")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -270,18 +269,18 @@ def test_a_failing_command_is_said_and_a_typo_is_not_turned_into_another_command
 
 
 def test_a_model_name_the_service_does_not_list_is_asked_about_not_saved(tmp_path):
-    srv = FakeResponses([])
+    srv = FakeModel([])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
-        drv.app.models = lambda: ["gpt-5", "gpt-5-mini"]
+        drv.app.models = lambda: ["qwen3-coder", "qwen3-coder-mini"]
         before = drv.app.agent.cfg["model"]
-        drv.send("/model gpt-5-mnii\r")
+        drv.send("/model qwen3-coder-mnii\r")
         wait_until(lambda: not drv.app.prompt.app.is_running, what="the question")   # a picker, over the input
         time.sleep(0.3)
         drv.send("\r")                                               # the closest name
-        wait_until(lambda: drv.app.agent.cfg["model"] == "gpt-5-mini", what="the name meant")
-        wait_until(lambda: drv.app.asking == "Reasoning effort for gpt-5-mini", what="its effort")
+        wait_until(lambda: drv.app.agent.cfg["model"] == "qwen3-coder-mini", what="the name meant")
+        wait_until(lambda: drv.app.asking == "Reasoning effort for qwen3-coder-mini", what="its effort")
         time.sleep(0.3)
         drv.send("\r")
         wait_until(lambda: drv.app.prompt.app.is_running and not drv.app.asking, what="the prompt")
@@ -290,7 +289,7 @@ def test_a_model_name_the_service_does_not_list_is_asked_about_not_saved(tmp_pat
         time.sleep(0.3)
         drv.send("\x1b")                                             # Esc: as it was
         wait_until(lambda: drv.app.prompt.app.is_running, what="the prompt")
-        assert drv.app.agent.cfg["model"] == "gpt-5-mini" and session.load_settings().get("model") != "bogus-xyz"
+        assert drv.app.agent.cfg["model"] == "qwen3-coder-mini" and session.load_settings().get("model") != "bogus-xyz"
         assert before != "bogus-xyz"
         drv.quit()
     finally:

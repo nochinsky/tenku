@@ -1,4 +1,4 @@
-"""HTTP for everything Tenku sends over the network: model APIs, MCP servers, sign-in.
+"""HTTP for everything Tenku sends over the network: the model server, MCP servers, release checks.
 
 One library, httpx2, set up in one place:
 

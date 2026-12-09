@@ -1,5 +1,5 @@
 """The terminal's look and its commands: the logo's colours, the welcome, what a turn leaves on screen, the input
-area at narrow widths, signing in from inside a session, and /mcp, /diff, /copy, /help and /status."""
+area at narrow widths, setting up the server from inside a session, and /mcp, /diff, /copy, /help and /status."""
 from __future__ import annotations
 
 import io
@@ -21,7 +21,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeModel, call, say
 from repl_driver import Driver, wait_until
 from test_mcp import STDIO_SERVER
 from tenku import brand, meter, session, style, tui, ui
@@ -40,7 +40,7 @@ class Sized(DummyOutput):
 
 
 class Session(Driver):
-    """A Driver that does not wait for the input: a session may open on a question (the ways to sign in)."""
+    """A Driver that does not wait for the input: a session may open on a question (where the model server is)."""
 
     def __init__(self, session_dir, cwd):
         self._pipe = create_pipe_input()
@@ -105,15 +105,16 @@ def test_the_spectrum_is_for_the_mark_and_the_context_bar_is_one_calm_colour():
 
 
 def test_the_welcome_is_the_sky_dome_the_name_and_the_slogan(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-in-the-environment")
-    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    session.save_setting("api_base", "http://127.0.0.1:8080/v1")
+    app = ui.Interactive(session.create(tmp_path, interactive=True, overrides={"model": "qwen3-coder"}), tmp_path,
+                         pt_output=DummyOutput())
     buf = io.StringIO()
     app.print_banner(Console(file=buf, force_terminal=False, width=80))
     lines = buf.getvalue().splitlines()
     assert len(lines) == len(brand.MARK) and all(get_cwidth(line) <= 80 for line in lines)
     assert all(mark in line for mark, line in zip(brand.MARK, lines))            # the dome, a row each
     assert "Tenku  v" in lines[1] and lines[2].endswith("Give the model the open sky.")
-    assert "gpt-6.1-sol" in lines[4] and "sandbox" not in lines[4] and lines[5].strip()
+    assert "qwen3-coder" in lines[4] and "sandbox" not in lines[4] and lines[5].strip()
     assert all(len(a) == len(b) and all((x == " ") == (y == " ") for x, y in zip(a, b))
                for a, b in zip(brand.MARK, brand.ALONG))                         # a place on the stroke for each cell
 
@@ -248,20 +249,20 @@ def input_area(columns, footer, busy=False, commands=None):
 
 
 def test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows():
-    parts = ("gpt-6.1-sol · high", 0.42, "≈$1.23")
+    parts = ("qwen3-coder · high", 0.42, "38 tok/s")
     area = input_area(160, parts)
     wide = plain(area._footer())
-    assert wide.startswith("  gpt-6.1-sol · high   ? for shortcuts")
+    assert wide.startswith("  qwen3-coder · high   ? for shortcuts")
     assert wide.count("━") == meter.bar_width(160, area.bar_kind)
-    assert wide.rstrip().endswith("42%   ≈$1.23")
+    assert wide.rstrip().endswith("42%   38 tok/s")
     at_100 = plain(input_area(100, parts)._footer())
     assert tui.BAR_MIN <= at_100.count("━") < meter.bar_width(100, area.bar_kind)    # a shorter bar first
-    assert "≈$1.23" in at_100 and "? for shortcuts" in at_100
-    assert plain(input_area(80, parts)._footer()).split()[-4:] == ["context", "━" * 16, "42%", "≈$1.23"]
+    assert "38 tok/s" in at_100 and "? for shortcuts" in at_100
+    assert plain(input_area(80, parts)._footer()).split()[-5:] == ["context", "━" * 14, "42%", "38", "tok/s"]
     at_60 = plain(input_area(60, parts)._footer())
-    assert at_60.split() == "gpt-6.1-sol · high ? for shortcuts 42% context".split()   # no room for a bar or cost
-    assert plain(input_area(40, parts)._footer()).split() == "gpt-6.1-sol · high 42% context".split()  # nor a hint
-    assert plain(input_area(30, parts)._footer()).split() == "gpt-6.1-sol · high".split()
+    assert at_60.split() == "qwen3-coder · high 42% context 38 tok/s".split()     # no room for a bar or the hint
+    assert plain(input_area(40, parts)._footer()).split() == "qwen3-coder · high 42% context".split()  # nor the speed
+    assert plain(input_area(30, parts)._footer()).split() == "qwen3-coder · high".split()
     for columns in (160, 120, 100, 80, 60, 30, 20):
         area = input_area(columns, parts)
         assert get_cwidth(plain(area._footer())) <= columns
@@ -306,11 +307,11 @@ def test_pickers_keep_their_labels_whole_and_wrap_what_they_ask_about():
         chosen = [st for st, t in frags if "don't ask again" in t]
         assert chosen == ["class:suggest.selected class:band"]                        # in the accent, on a band
         assert (" ❯ " in text) and text.rstrip().endswith("esc cancel")
-    stacked = plain(tui.picker_body("Set up", [("Continue with ChatGPT", "your Plus or Pro plan; opens the browser"),
-                                               ("Paste an OpenAI API key", "kept in auth.json, never shown")],
+    stacked = plain(tui.picker_body("Key", [("Keep the saved key", "saved in auth.json, never shown"),
+                                            ("Enter another key", "it replaces the saved one")],
                                     [0, 1], 0, 50)).split("\n")
-    assert stacked[2].rstrip() == " ❯ Continue with ChatGPT"
-    assert stacked[3].strip() == "your Plus or Pro plan; opens the browser"
+    assert stacked[2].rstrip() == " ❯ Keep the saved key"
+    assert stacked[3].strip() == "saved in auth.json, never shown"
     many = [(f"model-{i}", "current" if i == 3 else "") for i in range(30)]
     listing = plain(tui.picker_body("Model", many, list(range(30)), 20, 60)).split("\n")
     assert sum(1 for line in listing if "model-" in line) == tui.PICKER_ROWS and "   21 of 30" in listing
@@ -355,144 +356,68 @@ def test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up():
     release.set()
 
 
-# ---- signing in from inside a session ---------------------------------------------------------------------------- #
-def test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_a_key_unseen(
-        tmp_path, isolated_home, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+# ---- setting up the server from inside a session ----------------------------------------------------------------- #
+def test_a_first_start_without_a_server_asks_where_it_is_and_takes_a_key_unseen(tmp_path, isolated_home):
     work = tmp_path / "work"
     work.mkdir()
-    first = session.create(work, interactive=True)
-    drv = Session(first, work)
-    drv.asked("Set up Tenku")
-    drv.send("\x1b[B\x1b[B\r")                                    # Paste an Anthropic API key
-    drv.asked("Anthropic API key")
-    drv.send("sk-ant-never-shown\r")
-    drv.back()
-    assert providers.api_key("ANTHROPIC_API_KEY") == "sk-ant-never-shown"
-    assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
-    assert "Anthropic API key saved in" in drv.out and "New sessions use Anthropic" in drv.out
-    cfg = drv.app.agent.cfg                                       # the session that had no key gave way to one that has
-    assert cfg["provider"] == "anthropic" and session.credentials_problem(cfg) is None
-    assert cfg["project_instructions"] is False                   # an untrusted folder stays untrusted
-    assert drv.app.dir != first and not first.exists()
-    drv.quit()
-    for f in isolated_home.rglob("*"):                            # the key is in auth.json and nowhere else
+    srv = FakeModel([])
+    try:
+        drv = Session(session.create(work, interactive=True), work)
+        drv.asked("Model server")
+        drv.send("\x15" + srv.url + "\r")                          # in place of the address offered
+        drv.asked("API key")
+        drv.send("sk-never-shown\r")
+        drv.back()
+        assert providers.api_key("TENKU_API_KEY") == "sk-never-shown"
+        assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
+        assert f"New sessions use {srv.url.removesuffix('/v1')} with fake." in drv.out
+        cfg = drv.app.agent.cfg                                     # this session goes on with the server
+        assert cfg["api_base"] == srv.url and cfg["model"] == "fake" and session.setup_problem(cfg) is None
+        assert cfg["project_instructions"] is False                 # an untrusted folder stays untrusted
+        drv.quit()
+    finally:
+        srv.close()
+    for f in isolated_home.rglob("*"):                              # the key is in auth.json and nowhere else
         if f.is_file() and f.name != "auth.json":
-            assert "sk-ant-never-shown" not in f.read_text(errors="replace"), f
-    assert "sk-ant-never-shown" not in drv.out
+            assert "sk-never-shown" not in f.read_text(errors="replace"), f
+    assert "sk-never-shown" not in drv.out
 
 
-def test_a_first_start_can_pick_a_service_like_openrouter_and_the_session_uses_it(tmp_path, isolated_home,
-                                                                                  monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    work = tmp_path / "work"
-    work.mkdir()
-    drv = Session(session.create(work, interactive=True), work)
-    drv.asked("Set up Tenku")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
-    drv.asked("Which service?")
-    drv.send("openrouter\r")
-    drv.asked("OpenRouter API key")
-    drv.send("sk-or-never-shown\r")
-    drv.back()
-    assert providers.api_key("OPENROUTER_API_KEY") == "sk-or-never-shown"
-    cfg = drv.app.agent.cfg                                       # no second question: it was picked by name
-    assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://openrouter.ai/api/v1"
-    assert cfg["model"] == session.SERVICES["openrouter"]["model"] and session.credentials_problem(cfg) is None
-    assert "This session now uses" in drv.out and "sk-or-never-shown" not in drv.out
-    drv.quit()
+def test_enter_at_the_key_means_the_server_needs_none(tmp_path, isolated_home):
+    srv = FakeModel([])
+    try:
+        drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+        drv.asked("Model server")
+        drv.send("\x15" + srv.url + "\r")
+        drv.asked("API key")
+        drv.send("\r")
+        drv.back()
+        assert drv.app.agent.cfg["api_base"] == srv.url and auth.Store().api_keys() == {}
+        drv.quit()
+    finally:
+        srv.close()
 
 
-def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back(tmp_path, monkeypatch):
-    # Copied off the screen, a link with the thread's indent in every wrapped line does not open.
-    url = "https://auth.example/authorize?" + "&".join(f"p{i}=value{i}" for i in range(30))
-
-    def fake_login(store, notify, open_browser=None, **kw):
-        notify(f"Continue with ChatGPT in your browser. If it does not open, visit:\n{url}")
-        assert open_browser is not None and open_browser(url) is None      # no browser on the remote machine
-        raise auth.AuthError("stopped by the test")
-    monkeypatch.setattr(auth, "login", fake_login)
-    monkeypatch.setattr(ui.tui, "copy_to_clipboard", lambda text, output: copied.append(text))
-    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.3 22")
-    copied = []
+def test_esc_or_a_wrong_address_leaves_everything_as_it_was(tmp_path, isolated_home):
     drv = Session(session.create(tmp_path, interactive=True), tmp_path)
-    drv.asked("Set up Tenku")
-    drv.send("\r")                                                # Continue with ChatGPT
-    said(drv, "Sign-in failed")
-    lines = drv.out.splitlines()
-    first = next(i for i, ln in enumerate(lines) if ln.startswith("https://auth.example"))
-    joined = "".join(lines[first:first + 5])
-    assert url in joined                                           # the wrapped pieces join back into the link
-    assert copied == [url] and "ssh -L 1455:127.0.0.1:1455" in " ".join(drv.out.split())
-    drv.send("\x1b")
-    drv.quit()
-
-
-def test_login_lists_the_ways_and_esc_leaves_everything_as_it_was(tmp_path, isolated_home, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
-    drv.asked("Set up Tenku")
+    drv.asked("Model server")
     drv.send("\x1b")                                              # not now
     drv.back()
-    said(drv, "Nothing to sign requests with yet: /login brings the choices back.")
-    drv.send("/login\r")
-    drv.asked("Set up Tenku")
-    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service, then another local server
-    drv.asked("Which service?")
-    drv.send("another local\r")
+    said(drv, "Nothing was changed. /connect asks again.")
+    drv.send("/connect\r")
+    drv.asked("Model server")
+    drv.send("\x15not an address\r")
     drv.back()
-    said(drv, "docs/usage.md")
-    drv.send("/login\r")
-    drv.asked("Set up Tenku")
-    drv.send("\x1b[B\r")                                          # an OpenAI key, then no key after all
-    drv.asked("OpenAI API key")
+    said(drv, "not an address is not an address like 192.168.1.20:8080")
+    drv.send("/connect\r")
+    drv.asked("Model server")
+    drv.send("\r")                                                # the address offered, then Esc at the key
+    drv.asked("API key")
     drv.send("\x1b")
     drv.back()
-    said(drv, "No key given; nothing was saved.")
+    assert "api_base" not in session.load_settings() and drv.app.agent.cfg["api_base"] is None
     assert not (isolated_home / "auth.json").exists() or auth.Store().api_keys() == {}
     drv.quit()
-
-
-def test_a_second_key_asks_before_it_changes_the_provider_of_new_sessions(tmp_path, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    auth.Store().set_api_key("OPENAI_API_KEY", "sk-openai")
-    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
-    drv.back()                                                    # there is a key: no question at the start
-    drv.send("/login\r")
-    drv.asked("Sign in")
-    drv.send("\x1b[B\x1b[B\r")
-    drv.asked("Anthropic API key")
-    drv.send("sk-ant-second\r")
-    drv.asked("Use Anthropic for new sessions?")
-    drv.send("\x1b[B\r")                                          # No
-    drv.back()
-    assert providers.api_key("ANTHROPIC_API_KEY") == "sk-ant-second" and "provider" not in session.load_settings()
-    assert drv.app.agent.cfg["provider"] == "openai-responses"
-    drv.quit()
-
-
-def test_logout_removes_the_one_credential_or_asks_which(tmp_path, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    store = auth.Store()
-    store.set_api_key("OPENAI_API_KEY", "sk-openai")
-    store.set_api_key("ANTHROPIC_API_KEY", "sk-ant")
-    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
-    drv.back()
-    drv.send("/logout\r")
-    drv.asked("Remove which credential?")
-    drv.send("\r")                                                # the first: the Anthropic key
-    drv.back()
-    said(drv, "Removed the saved Anthropic API key.")
-    assert store.api_keys() == {"OPENAI_API_KEY": "sk-openai"}
-    drv.send("/logout\r")                                         # one left: no question
-    said(drv, "Removed the saved OpenAI API key.")
-    said(drv, "This session has nothing to sign requests with now: /login.")
-    assert store.api_keys() == {}
-    drv.send("/logout\r")
-    said(drv, "Nothing to remove: no ChatGPT sign-in and no saved API key.")
-    drv.back()
-    drv.quit()
-    assert "sk-openai" not in drv.out and "sk-ant" not in drv.out
 
 
 # ---- commands ---------------------------------------------------------------------------------------------------- #
@@ -519,10 +444,10 @@ def test_every_command_is_in_a_help_group_and_in_the_usage_document(tmp_path):
         assert len(keys) == {60: 10, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
 
 
-def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path, isolated_home, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-the-environment")
-    auth.Store().set_api_key("ANTHROPIC_API_KEY", "sk-ant-saved")
+def test_status_names_the_server_and_its_key_and_counts_mcp_servers_and_skills(tmp_path, isolated_home,
+                                                                             monkeypatch):
+    auth.Store().set_api_key("TENKU_API_KEY", "sk-saved")
+    session.save_setting("api_base", "http://127.0.0.1:8080/v1")
     session.save_setting("mcp_servers", {"files": {"command": "x"}, "docs": {"url": "http://127.0.0.1:9/mcp"}})
     skill = tmp_path / ".agents" / "skills" / "release"
     skill.mkdir(parents=True)
@@ -532,10 +457,10 @@ def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path
     app = ui.Interactive(d, tmp_path, pt_output=DummyOutput(), console=Console(file=io.StringIO(), width=120))
     app.status()
     out = app.c.file.getvalue()
-    assert "Credentials    ANTHROPIC_API_KEY saved · OPENAI_API_KEY in the environment" in out
-    assert "Sandbox" not in out
+    assert "Server         http://127.0.0.1:8080 · TENKU_API_KEY saved" in out
+    assert "Model          server's model · server effort" in out and "Sandbox" not in out
     assert "Extras         2 MCP servers (/mcp) · 1 skill (/skills)" in out
-    assert "sk-ant-saved" not in out and "sk-from-the-environment" not in out
+    assert "sk-saved" not in out
 
 
 def test_mcp_lists_the_servers_and_the_tools_of_the_one_picked(tmp_path, monkeypatch):
@@ -568,7 +493,7 @@ def test_diff_shows_what_the_files_changed_since_the_last_message(tmp_path):
     work.mkdir()
     (work / "main.py").write_text("print('hi')\nprint('bye')\n")
     (work / "old.txt").write_text("old\n")
-    srv = FakeResponses([[call("bash", 1, command="printf \"print('hello')\\nprint('bye')\\n\" > main.py; "
+    srv = FakeModel([[call("bash", 1, command="printf \"print('hello')\\nprint('bye')\\n\" > main.py; "
                                                   "echo notes > notes.md; rm old.txt")], [say("Changed.")]])
     try:
         session.save_setting("api_base", srv.url)
@@ -598,7 +523,7 @@ def test_diff_shows_what_the_files_changed_since_the_last_message(tmp_path):
 def test_copy_puts_the_models_last_reply_on_the_clipboard(tmp_path, monkeypatch):
     copied = []
     monkeypatch.setattr(tui, "copy_to_clipboard", lambda text, output: copied.append(text))   # not the real one
-    srv = FakeResponses([[say("Let me look."), call("bash", 1, command="echo hi")], [say("The **answer** is 42.")]])
+    srv = FakeModel([[say("Let me look."), call("bash", 1, command="echo hi")], [say("The **answer** is 42.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -614,7 +539,7 @@ def test_copy_puts_the_models_last_reply_on_the_clipboard(tmp_path, monkeypatch)
 
 
 def test_a_new_session_keeps_the_folders_trust_and_a_mistyped_command_is_not_sent_to_the_model(tmp_path):
-    srv = FakeResponses([[say("never asked")]])
+    srv = FakeModel([[say("never asked")]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True, overrides={"project_instructions": False})

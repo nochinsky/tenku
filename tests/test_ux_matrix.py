@@ -5,14 +5,14 @@ import time
 
 import pytest
 
-from fakes import FakeResponses, call, say
+from fakes import FakeModel, call, say
 from tenku import session
 from repl_driver import Driver, wait_until
 
 
 @pytest.mark.parametrize("width", [50, 80, 140])
 def test_cli_renders_cjk_markdown_and_survives_resize_across_terminal_widths(tmp_path, isolated_home, width):
-    srv = FakeResponses([
+    srv = FakeModel([
         [say("你好，**世界** 🚀\n\n| 列一 | 列二 |\n|---|---|\n| 中文 | value |\n\n"
              "```python\ndef add(a, b):\n    return a + b\n```\n")],
     ])
@@ -34,7 +34,7 @@ def test_cli_renders_cjk_markdown_and_survives_resize_across_terminal_widths(tmp
 
 
 def test_cli_rapid_interrupt_during_running_command_stays_clean(tmp_path, isolated_home):
-    srv = FakeResponses([
+    srv = FakeModel([
         [call("bash", 1, command="sleep 30")],
         [say("Recovered cleanly.")],
     ])
@@ -76,7 +76,7 @@ def test_trace_finds_headless_session_in_cwd_and_check_keeps_toplevel_flags(tmp_
     from tenku import cli
 
     monkeypatch.chdir(tmp_path)
-    srv = FakeResponses([[say("headless-done")]])
+    srv = FakeModel([[say("headless-done")]])
     try:
         session.save_setting("api_base", srv.url)
         session.set_trust(tmp_path, True)
@@ -89,14 +89,14 @@ def test_trace_finds_headless_session_in_cwd_and_check_keeps_toplevel_flags(tmp_
         assert "verified" in out.lower() or "ok" in out.lower() or "request" in out.lower()
     finally:
         srv.close()
-    # Top-level `--provider` / `--api-base` before `check` must not be overwritten by subparser defaults.
+    # Top-level `--api-base` / `--model` before `check` must not be overwritten by subparser defaults.
     monkeypatch.setenv("CUSTOM_CHECK_KEY", "sk-test")
-    srv2 = FakeResponses([[say("ok")]])
+    srv2 = FakeModel([[say("ok")]])
     try:
-        rc2 = cli.main(["--provider", "openai-responses", "--api-base", srv2.url,
-                        "--api-key-env", "CUSTOM_CHECK_KEY", "--model", "gpt-6-astra", "check"])
+        rc2 = cli.main(["--api-base", srv2.url, "--api-key-env", "CUSTOM_CHECK_KEY", "--model", "qwen3-coder",
+                        "check"])
         out2 = capsys.readouterr().out + capsys.readouterr().err
-        assert "Not signed in" not in out2 and srv2.url in out2
+        assert "No model server" not in out2 and cli.shown_address(srv2.url) in out2
         assert rc2 in (0, 1)
     finally:
         srv2.close()

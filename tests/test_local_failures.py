@@ -34,7 +34,7 @@ def strict(reply):
 
 
 def session(tmp_path, url, **cfg):
-    return make_session(tmp_path / "s", url + "/v1", provider="openai-chat", model=MODEL, pricing_per_token=None,
+    return make_session(tmp_path / "s", url + "/v1", model=MODEL,
                         request_max_retries=0, stream_max_retries=0, **cfg)
 
 
@@ -75,7 +75,7 @@ def test_a_session_already_stuck_on_one_is_repaired(tmp_path):
 def test_a_request_the_server_cannot_read_is_not_tried_again(tmp_path):
     srv = FakeChat([strict({"content": "done"})] * 3)
     try:
-        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model=MODEL, pricing_per_token=None)
+        h = make_session(tmp_path / "s", srv.url + "/v1", model=MODEL)
         agent = load_runtime(h).Agent(h)                              # the default retries
         agent.start()
         agent.items = [{"role": "user", "content": "hi"},

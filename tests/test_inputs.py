@@ -7,7 +7,7 @@ import subprocess
 
 from prompt_toolkit.document import Document
 
-from fakes import FakeResponses, say
+from fakes import FakeModel, say, text_of
 from tenku import inputs, session
 from repl_driver import Driver, wait_until
 
@@ -70,7 +70,7 @@ def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_pat
 
 
 def test_bang_shares_output_and_double_bang_does_not(tmp_path):
-    srv = FakeResponses([[say("Seen.")]])
+    srv = FakeModel([[say("Seen.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -82,14 +82,14 @@ def test_bang_shares_output_and_double_bang_does_not(tmp_path):
         drv.quit()
     finally:
         srv.close()
-    texts = [c.get("text", "") for i in srv.requests[0]["input"] if i.get("role") == "user" for c in i["content"]]
+    texts = [text_of(i) for i in srv.requests[0]["messages"] if i.get("role") == "user"]
     assert any("$ echo visible-output\nvisible-output\n[exit 0]" in t for t in texts)
     assert not any("private-output" in t for t in texts)
 
 
 def test_an_image_path_in_a_message_is_attached(tmp_path):
     (tmp_path / "shot.png").write_bytes(PNG)
-    srv = FakeResponses([[say("A screenshot.")]])
+    srv = FakeModel([[say("A screenshot.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -97,6 +97,6 @@ def test_an_image_path_in_a_message_is_attached(tmp_path):
         drv.quit()
     finally:
         srv.close()
-    parts = srv.requests[0]["input"][-1]["content"]
-    assert parts[0]["text"].endswith("what is in shot.png?") and parts[1]["type"] == "input_image"
+    parts = srv.requests[0]["messages"][-1]["content"]
+    assert parts[0]["text"].endswith("what is in shot.png?") and parts[1]["type"] == "image_url"
     assert "shot.png·40bytes" in re.sub(r"\s", "", drv.out)              # long paths wrap; under 1 KB in bytes

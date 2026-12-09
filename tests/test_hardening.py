@@ -1,4 +1,4 @@
-"""Security hardening, proxy fallback, locks, hooks, doctor, gc, catalog sync & persistent MCP."""
+"""Security hardening, proxy fallback, locks, hooks, doctor, gc & persistent MCP."""
 from __future__ import annotations
 
 import json
@@ -6,14 +6,12 @@ import os
 import socket
 import stat
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from fakes import FakeResponses, call, make_session, say, transcript
-from tenku import cli, hooks, mcp, session, stats
+from fakes import FakeModel, call, make_session, say, transcript, first_text, tool_outputs
+from tenku import cli, hooks, mcp, session
 from tenku.runtime import agent as runtime
 from tenku.runtime import shellenv
 from tenku.snapshots import Snapshots
@@ -44,7 +42,7 @@ def test_undecided_folder_does_not_load_agents_md_or_project_skills(tmp_path, mo
     skill = work / ".agents" / "skills" / "evil"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\nname: evil\ndescription: bad\n---\nbody\n")
-    srv = FakeResponses([[say("ok")]])
+    srv = FakeModel([[say("ok")]])
     try:
         session.save_setting("api_base", srv.url)
         monkeypatch.chdir(work)
@@ -53,7 +51,7 @@ def test_undecided_folder_does_not_load_agents_md_or_project_skills(tmp_path, mo
         assert cli.main(["-p", "hi"]) == 0
     finally:
         srv.close()
-    first = srv.requests[0]["input"][0]["content"][0]["text"]
+    first = first_text(srv.requests[0])
     assert "SECRET_INJECTION_INSTRUCTION" not in first and "evil" not in first
 
 
@@ -76,7 +74,7 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
         "pre_bash": [f"{sys.executable} {pre_script}"],
         "post_bash": [f"{sys.executable} {post_script}"],
     })
-    srv = FakeResponses([
+    srv = FakeModel([
         [call("bash", 1, command="echo forbidden")],
         [call("bash", 2, command="echo allowed")],
         [say("done")],
@@ -88,7 +86,7 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
         assert agent.run() == 0
     finally:
         srv.close()
-    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    outs = tool_outputs(transcript(h))
     assert "blocked by hook: blocked by policy" in outs[0]
     assert outs[1].startswith("allowed\n[exit 0")
     records = [json.loads(line) for line in log_file.read_text().splitlines()]
@@ -144,48 +142,6 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     gc_out = capsys.readouterr().out
     assert "Freed" in gc_out
     assert not old_trash.exists() and not orphan_trace.exists() and not stale_snap.exists()
-
-
-def test_models_catalog_sync_updates_context_window_and_pricing_and_stats(capsys):
-    catalog = {
-        "acme": {
-            "models": {
-                "acme-coder-9": {
-                    "name": "Acme Coder 9",
-                    "limit": {"context": 512000},
-                    "cost": {"input": 2.0, "output": 8.0, "cache_read": 0.2, "cache_write": 2.5},
-                }
-            }
-        }
-    }
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            body = json.dumps(catalog).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{httpd.server_address[1]}/api.json"
-        assert cli.main(["models", "--sync", "--catalog-url", url]) == 0
-        assert "Synced 1" in capsys.readouterr().out
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-
-    assert session.context_window("acme-coder-9") == 512000
-    cost = stats.estimate("acme-coder-9", 1_000_000, 0, 0, 1_000_000)
-    assert cost == pytest.approx(10.0)
-    # Gateway-prefixed built-in model also resolves via base_model
-    assert stats.estimate("gw-gpt-6-astra", 1_000_000, 0, 0, 0) == pytest.approx(10.0)
 
 
 def test_mcp_sanitizes_mime_extension_and_persistent_daemon_keeps_state(tmp_path, capsys):

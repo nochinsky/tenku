@@ -10,7 +10,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
-from fakes import FakeResponses, call, say
+from fakes import FakeModel, call, say
 from tenku import export, inputs, session, style, tui, ui
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -72,7 +72,7 @@ def test_replies_have_no_padding_around_them():
 
 
 def test_html_export_has_messages_commands_output_and_images(tmp_path):
-    srv = FakeResponses([[say("Let me check."), call("bash", 1, command="echo from-the-command")], [say("All **good**.")]])
+    srv = FakeModel([[say("Let me check."), call("bash", 1, command="echo from-the-command")], [say("All **good**.")]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True)
@@ -93,7 +93,7 @@ def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
     long_reply = "很长的回答。" * 400                                         # far past the old 3000-character cut
     pasted = "这啥\n{\"input\": \"<context>x</context>\\n\\n本机有个项目\"}"
     from tenku.runtime.agent import Agent
-    srv = FakeResponses([[say(long_reply)], [say("ok")]])
+    srv = FakeModel([[say(long_reply)], [say("ok")]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True)

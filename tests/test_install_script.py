@@ -50,7 +50,7 @@ def test_installs_the_newest_release_with_uv(tmp_path, shell):
     assert "curl -fsSL https://api.github.com/repos/nochinsky/tenku/releases/latest" in log
     assert ("uv tool install --force --reinstall --python 3.14 "
             "tenku @ https://github.com/nochinsky/tenku/archive/v1.2.3.tar.gz") in log
-    assert "Tenku v1.2.3 is installed." in done.stdout and "tenku login" in done.stdout
+    assert "Tenku v1.2.3 is installed." in done.stdout and "tenku connect" in done.stdout
 
 
 def test_a_named_version_skips_the_lookup(tmp_path):

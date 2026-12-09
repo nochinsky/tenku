@@ -48,7 +48,7 @@ def file_limit() -> int:
 
 def server_of(cfg: dict[str, Any]) -> tuple[str, str] | None:
     """The key and base URL of the session's llama.cpp server, or None when it is not one whose cache is kept."""
-    if cfg.get("provider") != providers.CHAT or not cfg.get("api_base"):
+    if not cfg.get("api_base"):
         return None
     info = session.model_info(str(cfg.get("model") or ""))
     if not info.get("llamacpp") or info.get("llamacpp_router"):

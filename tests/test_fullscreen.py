@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from fakes import FakeResponses, say
+from fakes import FakeModel, say, first_text
 from tenku import session
 from pty_driver import Pty, environment
 
@@ -14,10 +14,10 @@ from pty_driver import Pty, environment
 def started(tmp_path, isolated_home):
     work = tmp_path / "work"
     work.mkdir()
-    srv = FakeResponses([[say("hello " * 60)]])
+    srv = FakeModel([[say("hello " * 60)]])
     session.save_setting("api_base", srv.url)
     session.set_trust(work, True)
-    term = Pty([], work, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+    term = Pty([], work, environment(tmp_path, isolated_home))
     try:
         yield term
     finally:
@@ -69,15 +69,13 @@ def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):
         term.close()
 
 
-def test_small_terminal_setup_reaches_every_choice_and_shows_how_to_cancel(tmp_path, isolated_home):
+def test_small_terminal_setup_shows_how_to_cancel(tmp_path, isolated_home):
     session.set_trust(tmp_path, True)
     session.save_setting("theme", "dark")
     term = Pty([], tmp_path, environment(tmp_path, isolated_home), cols=40, rows=12)
     try:
-        term.wait_for("Set up Tenku")
+        term.wait_for("Model server")
         term.wait_for("esc cancel")
-        term.send("\x1b[B" * 3)
-        term.wait_for("❯ Another service")
         term.send("\x1b")
         term.wait_for("Ask anything")
         term.send("\x04")
@@ -90,11 +88,11 @@ def test_a_task_after_tenku_is_the_first_message(tmp_path, isolated_home):
     # `tenku "fix the test"`, as `claude "..."` starts: the session opens and the message is sent at once.
     work = tmp_path / "work"
     work.mkdir()
-    srv = FakeResponses([[say("on it")]])
+    srv = FakeModel([[say("on it")]])
     session.save_setting("api_base", srv.url)
     session.set_trust(work, True)
-    term = Pty(["--effort", "low", "fix the failing test"], work,
-               environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+    term = Pty(["--model", "qwen3-coder", "--effort", "low", "fix the failing test"], work,
+               environment(tmp_path, isolated_home))
     try:
         term.wait_for("on it")
         term.wait_for("Worked for")
@@ -104,8 +102,8 @@ def test_a_task_after_tenku_is_the_first_message(tmp_path, isolated_home):
     finally:
         term.close()
         srv.close()
-    sent = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert sent.endswith("fix the failing test") and srv.requests[0]["reasoning"]["effort"] == "low"
+    sent = first_text(srv.requests[0])
+    assert sent.endswith("fix the failing test") and srv.requests[0]["reasoning_effort"] == "low"
 
 
 @pytest.mark.parametrize("argv, rest, first", [
@@ -118,4 +116,4 @@ def test_a_task_after_tenku_is_the_first_message(tmp_path, isolated_home):
 ])
 def test_the_first_word_that_is_no_command_is_the_message(argv, rest, first):
     from tenku import cli
-    assert cli.first_message(argv, {"sessions", "login", "web"}) == (rest, first)
+    assert cli.first_message(argv, {"sessions", "connect", "web"}) == (rest, first)

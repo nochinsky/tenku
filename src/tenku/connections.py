@@ -1,14 +1,14 @@
-"""Saved model connections: `tenku login <service>` switches the provider of new sessions, and the settings each
-provider had before are kept as a profile, so switching back restores them. The active profile's fields also stay at
-the top level of config.json, where everything else reads them."""
+"""Saved server connections: `tenku connect` switches the model server of new sessions, and the settings each
+server had before are kept as a profile, so connecting to it again restores them (its model, effort, options). The
+active profile's fields also stay at the top level of config.json, where everything else reads them."""
 from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any
+import urllib.parse
 import uuid
 
 from tenku import session
-from tenku.runtime import providers
 
 
 class ConnectionSettingsError(ValueError):
@@ -25,24 +25,19 @@ def config_of(settings: dict) -> dict:
 
 
 def label(config: dict) -> str:
-    for spec in session.SERVICES.values():
-        if identity(config)[:3] == identity(spec)[:3]:
-            return spec["label"]
-    return "Current connection"
+    """A server's name in lists: its host and port."""
+    url = urllib.parse.urlsplit(identity(config)[0])
+    return url.netloc or "Current connection"
 
 
 def identity(config: dict) -> tuple:
-    name = config.get("provider") or providers.RESPONSES
-    prov = providers.get(name)
-    base = str(config.get("api_base") or prov.api_base).rstrip("/")
-    mode = config.get("auth") or "auto"
-    if mode == "auto" and (name != providers.RESPONSES or base != prov.api_base.rstrip("/")):
-        mode = "api_key"
-    return (name, base, config.get("api_key_env") or prov.api_key_env, mode)
+    """What makes two profiles the same server: its address and the variable its key is read from."""
+    base = str(config.get("api_base") or session.DEFAULT_API_BASE).rstrip("/")
+    return (base, config.get("api_key_env") or session.DEFAULT_KEY_ENV)
 
 
 def materialize(settings: dict) -> dict:
-    """Migration happens only on an explicit write; merely opening Settings changes no files."""
+    """Migration happens only on an explicit write; merely reading the settings changes no files."""
     data = deepcopy(settings)
     profiles = data.setdefault("connections", {})
     require(isinstance(profiles, dict) and len(profiles) <= 100, "Invalid connection profiles.")
@@ -64,21 +59,23 @@ def activate(data: dict, cid: str) -> None:
     session.sync_connection(data)
     for key in session.CONNECTION_SETTINGS:
         data.pop(key, None)
+    data.pop("provider", None)                       # written by an older Tenku, which had several APIs
     data.update(deepcopy(data["connections"][cid]["config"]))
-    data.setdefault("provider", providers.RESPONSES)
     data["active_connection"] = cid
 
 
-def switch_provider(settings: dict, name: str, extra: dict) -> tuple[dict, list[str]]:
+def switch_server(settings: dict, extra: dict) -> tuple[dict, list[str]]:
     data = materialize(settings)
-    # A null effort is kept: it means none is sent, and the server's own setting applies (a local llama.cpp).
-    config = {"provider": name, **{k: v for k, v in extra.items() if v is not None or k == "reasoning_effort"}}
+    # A null effort is kept: it means none is sent, and the server's own setting applies.
+    config = {k: v for k, v in extra.items() if v is not None or k == "reasoning_effort"}
     changed = identity(config) != identity(config_of(data))
-    dropped = [k for k in session.PROVIDER_SETTINGS if k in data and k not in extra] if changed else []
+    dropped = [k for k in session.SERVER_SETTINGS if k in data and k not in extra] if changed else []
     found = next((cid for cid, p in data["connections"].items()
                   if identity(p["config"]) == identity(config)), None)
     if found:
         activate(data, found)
+        data["connections"][found]["config"].update(deepcopy(config))
+        data.update(deepcopy(config))
     else:
         cid = uuid.uuid4().hex[:12]
         data["connections"][cid] = {"name": label(config), "config": config}

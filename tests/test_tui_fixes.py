@@ -22,7 +22,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeModel, call, say
 from tenku import inputs, session, style, tui, ui
 from tenku.runtime import agent as runtime
 from repl_driver import Driver, wait_until
@@ -68,7 +68,7 @@ def back(drv):
 
 
 def started(tmp_path, script, **settings):
-    srv = FakeResponses(script)
+    srv = FakeModel(script)
     session.save_setting("api_base", srv.url)
     for k, v in settings.items():
         session.save_setting(k, v)
@@ -211,7 +211,7 @@ def test_a_refused_connection_to_this_machine_is_said_soon_with_what_to_start(tm
     port = s.getsockname()[1]
     s.close()                                                             # nothing listens there now
     d = session.create(tmp_path, interactive=True, overrides={
-        "provider": "openai-chat", "api_base": f"http://127.0.0.1:{port}/v1", "model": "m", "api_key_env": None})
+        "api_base": f"http://127.0.0.1:{port}/v1", "model": "m", "api_key_env": None})
     a = runtime.Agent(d)
     a.log_to_stderr = False
     a.start()
@@ -221,18 +221,19 @@ def test_a_refused_connection_to_this_machine_is_said_soon_with_what_to_start(tm
         a.call_model()
     assert len(waits) == runtime.LOCAL_REFUSED_TRIES - 1                  # a couple of tries, not five minutes
     text = a.failure_text(got.value)
-    assert f"nothing is listening at 127.0.0.1:{port}" in text and "start the server" in text
+    assert f"nothing is listening at 127.0.0.1:{port}" in text and "start the model server there" in text
     assert runtime.refused_here(ConnectionRefusedError(), "http://localhost:1")
-    assert not runtime.refused_here(ConnectionRefusedError(), "https://api.openai.com/v1")
+    assert not runtime.refused_here(ConnectionRefusedError(), "http://gpu-box:8080/v1")
 
 
-def test_a_refused_key_is_fixed_with_login_in_the_terminal(tmp_path):
-    a = runtime.Agent(session.create(tmp_path, interactive=True))
+def test_a_refused_key_is_fixed_with_connect_in_the_terminal(tmp_path):
+    a = runtime.Agent(session.create(tmp_path, interactive=True, overrides={"api_base": "http://127.0.0.1:8080/v1"}))
     a.start()
     err = runtime.ModelError(401, json.dumps({"error": {"message": "bad key"}}))
-    assert "`tenku login`" in a.failure_text(err)
-    a.login_hint = "/login"
-    assert "/login" in a.failure_text(err) and "tenku login" not in a.failure_text(err)
+    text = a.failure_text(err)
+    assert "`tenku connect`" in text and "--api-key" in text and "$TENKU_API_KEY" in text
+    a.connect_hint = "/connect"
+    assert "/connect" in a.failure_text(err) and "tenku connect" not in a.failure_text(err)
 
 
 # ---- 5. a resumed session -------------------------------------------------------------------------------------------
@@ -355,15 +356,15 @@ def test_the_editor_opens_at_the_end_of_what_is_typed(tmp_path, monkeypatch):
 
 # ---- 9. the footer and shell mode ------------------------------------------------------------------------------------
 def footer(columns):
-    area = tui.InputArea(host(footer_parts=lambda: ("gpt-6.1-sol · high", 0.42, "≈$1.23")), commands={}, files=None,
+    area = tui.InputArea(host(footer_parts=lambda: ("qwen3-coder · high", 0.42, "38 tok/s")), commands={}, files=None,
                          history=InMemoryHistory(), style=style.pt_style(DARK),
                          input=create_pipe_input().__enter__(), output=Sized(columns))
     return area, plain(area._footer())
 
 
-def test_the_footer_keeps_the_cost_and_the_hint_before_the_bar_and_shell_mode_has_one_mark():
+def test_the_footer_gives_up_the_bar_first_and_shell_mode_has_one_mark():
     _, at_70 = footer(70)
-    assert "? for shortcuts" in at_70 and "≈$1.23" in at_70 and "42% context" in at_70 and "━" not in at_70
+    assert "38 tok/s" in at_70 and "42% context" in at_70 and "━" not in at_70
     area, _ = footer(80)
     area.buffer.set_document(Document("!ls", 3))
     frags = [("", c) for c in "!ls"]
@@ -389,19 +390,20 @@ def test_esc_leaves_the_key_question_at_once():
 
 
 # ---- 11. /status -------------------------------------------------------------------------------------------------- #
-def test_status_names_the_key_in_use_the_way_the_credentials_list_does(tmp_path, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+def test_status_names_the_server_and_where_its_key_comes_from(tmp_path, monkeypatch):
     monkeypatch.delenv("GATEWAY_KEY", raising=False)
     from tenku.runtime import auth
-    auth.Store().set_api_key("GATEWAY_KEY", "sk-gw-test")
-    auth.Store().set_api_key("ANTHROPIC_API_KEY", "sk-ant-test")
     d = session.create(tmp_path, interactive=True, overrides={
-        "provider": "anthropic", "api_base": "http://127.0.0.1:4000", "api_key_env": "GATEWAY_KEY",
-        "model": "claude-haiku-4-5"})
+        "api_base": "http://127.0.0.1:4000/v1", "api_key_env": "GATEWAY_KEY", "model": "qwen3-coder"})
     app = ui.Interactive(d, tmp_path, console=Console(file=io.StringIO(), width=120), pt_output=DummyOutput())
-    assert ui.plan_text(app.agent) == "Anthropic API via 127.0.0.1:4000 · GATEWAY_KEY saved"
-    creds = app.credentials()
-    assert "GATEWAY_KEY saved (in use)" in creds and "ANTHROPIC_API_KEY saved" in creds
+    assert ui.server_line(app.agent) == "http://127.0.0.1:4000 · no API key"
+    auth.Store().set_api_key("GATEWAY_KEY", "sk-gw-test")
+    assert ui.server_line(app.agent) == "http://127.0.0.1:4000 · GATEWAY_KEY saved"
+    monkeypatch.setenv("GATEWAY_KEY", "sk-env")
+    assert ui.server_line(app.agent) == "http://127.0.0.1:4000 · GATEWAY_KEY in the environment"
+    app.command("/status")
+    out = app.c.file.getvalue()
+    assert "http://127.0.0.1:4000 · GATEWAY_KEY in the environment" in out and "sk-" not in out
 
 
 # ---- 12. /diff all ------------------------------------------------------------------------------------------------- #
@@ -526,7 +528,7 @@ def test_the_history_puts_this_folders_messages_first(tmp_path):
 
 
 def test_the_headless_summary_is_one_line_the_terminal_wraps(tmp_path):
-    srv = FakeResponses([[say("done")]])
+    srv = FakeModel([[say("done")]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=False)
@@ -556,13 +558,13 @@ def test_a_backslash_before_the_cursor_starts_a_new_line(tmp_path):
 def test_the_model_picker_takes_a_name_it_does_not_list(tmp_path):
     srv, drv = started(tmp_path, [])
     try:
-        drv.app.models = lambda: ["gpt-5", "gpt-5-mini"]
+        drv.app.models = lambda: ["qwen3-coder", "devstral"]
         drv.send("/model\r")
         asked(drv, "Model")
         time.sleep(0.2)
-        drv.send("my-own-model\r")
-        wait_until(lambda: drv.app.agent.cfg["model"] == "my-own-model", what="the typed name")
-        asked(drv, "Reasoning effort for my-own-model")                   # a new model: its effort is asked
+        drv.send("qwen3-mine\r")
+        wait_until(lambda: drv.app.agent.cfg["model"] == "qwen3-mine", what="the typed name")
+        asked(drv, "Reasoning effort for qwen3-mine")                     # a new model: its effort is asked
         time.sleep(0.2)
         drv.send("\x1b")
         back(drv)
@@ -589,7 +591,7 @@ def test_fork_goes_on_in_a_copy_and_leaves_the_session_as_it_was(tmp_path):
         drv.quit()
     finally:
         srv.close()
-    assert "remember 42" in json.dumps(srv.requests[1]["input"])            # the copy has the conversation
+    assert "remember 42" in json.dumps(srv.requests[1]["messages"])            # the copy has the conversation
     assert len(json.loads((before / "transcript.json").read_text())["items"]) == items   # the source is as it was
     assert session.info(drv.app.dir)["title"].endswith("(branch)")
     copy = session.fork(before)                                             # what --resume ID --fork does
@@ -674,7 +676,7 @@ def test_alt_up_and_down_move_between_your_messages_and_end_goes_to_the_newest()
 def test_resume_lists_this_folder_then_every_folder_and_renames_and_deletes(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
-    srv = FakeResponses([[say("there")], [say("here")]])
+    srv = FakeModel([[say("there")], [say("here")]])
     try:
         session.save_setting("api_base", srv.url)
         elsewhere = Driver(session.create(other, interactive=True), other)
@@ -722,10 +724,10 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
         assert list(menu)[:len(ui.COMMANDS)] == list(ui.COMMANDS)           # Tenku's own first
         assert menu["/explain"] == "explain a file" and "/init" in menu and "/review" not in menu
         drv.turn("/explain main.py")
-        assert "Explain main.py to me simply." in json.dumps(srv.requests[0]["input"])
+        assert "Explain main.py to me simply." in json.dumps(srv.requests[0]["messages"])
         assert "› /explain main.py" in drv.out
         drv.turn("/init")
-        assert "Look through this repository and write an AGENTS.md" in json.dumps(srv.requests[1]["input"])
+        assert "Look through this repository and write an AGENTS.md" in json.dumps(srv.requests[1]["messages"])
         drv.send("/nosuchthing\r")
         said(drv, "No command /nosuchthing")
         drv.send("\x1b\x1b")
@@ -779,7 +781,7 @@ def test_ctrl_r_searches_what_was_sent_while_the_model_works_and_ctrl_l_redraws(
         srv.close()
 
 
-def test_leaving_says_the_tokens_and_the_cost(tmp_path):
+def test_leaving_says_the_tokens(tmp_path):
     srv, drv = started(tmp_path, [[say("hi")]])
     try:
         drv.turn("hello")
@@ -804,23 +806,23 @@ def test_a_reply_stopped_midway_is_kept_for_the_model(tmp_path):
         drv.quit()
     finally:
         srv.close()
-    again = srv.requests[1]["input"]
+    again = srv.requests[1]["messages"]
     said = [i for i in again if i.get("role") == "assistant"]
-    assert said and said[-1]["content"] == [{"type": "output_text", "text": "Half of a reply"}]
+    assert said and said[-1]["content"] == "Half of a reply"
     assert again.index(said[-1]) < len(again) - 1
 
 
 def test_the_model_list_is_kept_and_fetched_again_behind_it_when_old(monkeypatch):
     calls = []
     monkeypatch.setattr(ui, "_fetch_models", lambda cfg: calls.append(1) or [f"m{len(calls)}"])
-    cfg = {"provider": "openai-responses", "api_base": "https://example.test/v1", "api_key_env": "K"}
+    cfg = {"api_base": "http://127.0.0.1:8080/v1", "api_key_env": "K"}
     assert ui.models_now(cfg) == ["m1"] and ui.models_now(cfg) == ["m1"] and len(calls) == 1
     ui.warm_models(cfg)                                    # off in tests unless asked for
     monkeypatch.setattr(ui, "WARM", True)
     ui._models_seen[ui.models_key(cfg)] = (time.time() - ui.MODELS_FRESH_S - 1, ["m1"])
     assert ui.models_now(cfg) == ["m1"]                    # the old list at once ...
     wait_until(lambda: ui._models_seen[ui.models_key(cfg)][1] == ["m2"], what="the list fetched again")
-    other = {**cfg, "api_base": "https://other.test/v1"}   # ... and another service has a list of its own
+    other = {**cfg, "api_base": "http://gpu-box:8080/v1"}   # ... and another server has a list of its own
     ui.warm_models(other)
     wait_until(lambda: ui.models_key(other) in ui._models_seen, what="the warm fetch")
     assert len(calls) == 3
