@@ -167,7 +167,8 @@ def edit_note(data: dict[str, Any]) -> str:
 
 def viewed_note(viewed: list[dict[str, Any]]) -> str:
     """The images a model put into its context to view them: "2 images · 1400×954, 1400×954"."""
-    sizes = [f"{v['w']}×{v['h']}" if v.get("w") else f"{v.get('kb', 0)} KB" for v in viewed]
+    sizes = [f"{v['w']}×{v['h']}" if v.get("w") else f"a link, not image data ({tui.fit(v['link'], 60)})"
+             if v.get("link") else f"{v.get('kb', 0)} KB" for v in viewed]
     shown = ", ".join(sizes[:3]) + (f", +{len(sizes) - 3}" if len(sizes) > 3 else "")
     return f"{len(viewed)} image{'s' if len(viewed) != 1 else ''} · {shown}"
 

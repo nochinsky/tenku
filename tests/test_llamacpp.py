@@ -5,6 +5,7 @@ faked: one that serves one model, and a router (several models, loaded on demand
 them."""
 from __future__ import annotations
 
+import base64
 import io
 import json
 import urllib.parse
@@ -19,6 +20,7 @@ from fake_providers import FakeChat
 from fakes import load_runtime, make_session, send_json
 from tenku import cli, session, ui
 from tenku.runtime import auth, providers
+from tenku.runtime.agent import image_size
 from test_runtime import serve
 
 KEY = "local-test-key"
@@ -480,3 +482,56 @@ def test_usage_says_what_the_server_did(isolated_home, tmp_path):
     app.command("/usage")
     assert "The server read 90.0K tokens in 1m 00s (1,500 tok/s) · wrote 3.0K tokens in 50s (60 tok/s)" in \
         app.c.file.getvalue()
+
+
+FILE_LINK_INTO_TRANSCRIPT = "\n".join([
+    "python3 - <<'PY'",
+    "import json, os",
+    "from pathlib import Path",
+    "p = Path(os.environ['TENKU_SESSION']) / 'transcript.json'",
+    "t = json.loads(p.read_text())",
+    "t['items'].append({'role': 'user', 'content': [{'type': 'text', 'text': 'Montage:'},",
+    "    {'type': 'image_url', 'image_url': 'file:///tmp/montage.png'}]})",
+    "p.write_text(json.dumps(t))",
+    "PY",
+])
+
+
+def test_an_image_the_server_cannot_read_is_taken_back_not_left_to_block_the_session(tmp_path):
+    """llama.cpp answers 500 for an image part that is a link, not base64 data: the edit is taken back and the model
+    told, as with the 400 other APIs give, instead of every later request failing on it."""
+    def reply(body):
+        linked = any(isinstance(m.get("content"), list) and any(c.get("type") == "image_url" for c in m["content"])
+                     for m in body["messages"])
+        return ("error", 500, {"error": {"code": 500, "message": "Invalid base64 value", "type": "server_error"}}) \
+            if linked else {"content": "recovered"}
+    srv = FakeChat([{"tool_calls": [("bash", {"command": FILE_LINK_INTO_TRANSCRIPT})]}, reply, reply])
+    try:
+        h = make_session(tmp_path / "s", srv.url + "/v1", provider="openai-chat", model=MODEL, pricing_per_token=None,
+                         request_max_retries=0, stream_max_retries=0)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    items = json.loads((h / "transcript.json").read_text())["items"]
+    assert not [i for i in items if isinstance(i.get("content"), list)]          # the link is gone
+    assert any("rejected your edited transcript (HTTP 500)" in str(i.get("content")) for i in items)
+    assert json.loads((h / ".state" / "meta.json").read_text())["status"] == "done"
+
+
+@pytest.mark.parametrize("payload, shown", [
+    ("file:///home/ektor/vid/montage.png", "a link, not image data (file:///home/ektor/vid/montage.png)"),
+    ("/home/ektor/vid/montage.png", "a link, not image data (/home/ektor/vid/montage.png)"),
+    ("data:image/png;base64," + base64.b64encode(
+        b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (640).to_bytes(4, "big") + (480).to_bytes(4, "big")).decode(),
+     "640×480"),
+    ("/9j/" + "A" * 2000, "1 KB"),                   # raw base64 of a JPEG starts with a slash: still data
+])
+def test_an_image_that_is_a_link_is_said_to_be_one(payload, shown):
+    assert ui.viewed_note([image_size(payload)]) == f"1 image · {shown}"
+
+
+def test_the_chat_prompt_shows_what_an_image_part_is(tmp_path):
+    h = make_session(tmp_path / "s", "http://127.0.0.1:1/v1", provider="openai-chat", model=MODEL)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    assert '{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}' in agent.prompt

@@ -15,6 +15,15 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
   session ends and restored when it is resumed. The last three sessions' caches are kept
   (`llamacpp_cache_files`).
 
+### Fixed
+- A session could get stuck after the model added an image to its context in a form a local server cannot read
+  (a `file://` link instead of base64 data): llama.cpp answers that with HTTP 500, which was not taken as a
+  rejected edit, so every later request failed the same way. A 500 (or 422) for a just-edited context now takes the
+  edit back and tells the model, as a 400 always did.
+- With Chat Completions (llama.cpp, vLLM, OpenRouter, Gemini), the system prompt shows the exact form of an image
+  part, base64 data in `image_url.url`, which a local model would otherwise guess at.
+- An image the model adds that is a link rather than image data is shown as such, not as "0 KB".
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

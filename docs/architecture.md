@@ -78,7 +78,8 @@ cache), `server-caches.json` (which session's llama.cpp cache is in which file o
 ## One turn (`Agent.run_turn` in runtime/agent.py)
 
 1. `load_transcript_if_edited()` — if the model (or the person, via `/context`) edited `transcript.json`, adopt it.
-   If the API later rejects it (HTTP 400), `transcript.last_good.json` is restored and a `[harness]` note says why.
+   If the API later rejects it (HTTP 400, 422 or 500), `transcript.last_good.json` is restored and a `[harness]` note
+   says why.
 2. `flush_notes()` and queued user messages are appended.
 3. `call_model()` → `provider.send()` (with retries and backoff; see `_send_request`,
    `_backoff`, `failure_text`). Error recoveries live right in `run_turn`: unpaired tool calls, rejected images,

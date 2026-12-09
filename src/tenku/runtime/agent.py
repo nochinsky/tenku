@@ -331,6 +331,9 @@ def image_part(data: bytes) -> dict[str, Any] | None:
 
 
 REQUIRED_ARGS = {"bash": ("command",)}
+# The statuses with which an API refuses a request it cannot use, once retries are spent: after an edit of the
+# transcript that the API has not accepted yet, the edit is taken back.
+EDIT_REJECTED = (400, 422, 500)
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -397,8 +400,12 @@ def image_payload(part: dict[str, Any]) -> str:
     return str((url.get("url") if isinstance(url, dict) else url) or "")
 
 
-def image_size(payload: str) -> dict[str, int]:
-    """{"kb": size, "w": width, "h": height} of a base64 image (width and height when the header gives them)."""
+def image_size(payload: str) -> dict[str, Any]:
+    """{"kb": size, "w": width, "h": height} of a base64 image (width and height when the header gives them);
+    {"kb": 0, "link": payload} for a URL or a file's path, which is not image data. (Base64 can start with "/".)"""
+    if not payload.startswith("data:") and ("://" in payload[:16] or (
+            len(payload) < 1024 and re.search(r"\.(png|jpe?g|gif|webp)$", payload, re.I))):
+        return {"kb": 0, "link": payload[:200]}
     b64 = payload.split("base64,", 1)[1] if payload.startswith("data:") else payload
     out = {"kb": len(b64) * 3 // 4 // 1024}
     try:
@@ -443,7 +450,7 @@ def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
         out.append(("o", json.dumps(value)))
 
 
-def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] | None:
+def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, Any]] | None:
     """When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
     images' sizes; None when it changed anything else. Short labels beside the images, a user message holding them,
     and images taken out at the same time (swapping a screenshot for a newer one) still count as viewing."""
@@ -1437,10 +1444,13 @@ class Agent:
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
                     return "error", self.failure_text(exc)
-                if exc.status == 400 and (self.state_dir / "transcript.last_good.json").exists() and self.edited_pending:
+                # A local server answers 500 for a request it cannot read (llama.cpp: an image that is not base64).
+                if exc.status in EDIT_REJECTED and (self.state_dir / "transcript.last_good.json").exists() \
+                        and self.edited_pending:
                     good = json.loads((self.state_dir / "transcript.last_good.json").read_text(encoding="utf-8"))["items"]
                     self.items = good
-                    self.append_note(f"[harness] the API rejected your edited transcript (HTTP 400); the last accepted transcript was restored. Error: {exc.body[:1500]}")
+                    self.append_note(f"[harness] the API rejected your edited transcript (HTTP {exc.status}); the last "
+                                     f"accepted transcript was restored. Error: {exc.body[:1500]}")
                     self.journal("transcript_revert", error=exc.body[:1500])
                     self.edited_pending = False
                     self.save_transcript()

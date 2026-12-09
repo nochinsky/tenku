@@ -446,7 +446,7 @@ class Chat:
     name = CHAT
     api_base = ""                 # no default: set api_base for the service you use
     api_key_env = "OPENAI_API_KEY"
-    image_part = "an image_url part"
+    image_part = 'an image_url part ({"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}})'
 
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         if all(p.get("type") == "input_text" for p in parts):
