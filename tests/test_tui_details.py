@@ -254,7 +254,8 @@ def test_a_failing_command_is_said_and_a_typo_is_not_turned_into_another_command
         for broken in ("/export /no/such/dir/x.html", f"/export {tmp_path}", "/context"):
             drv.send(broken + "\r")
             wait_until(lambda: "failed," in drv.out.split(broken.split()[0])[-1], what=f"{broken} to fail")
-            assert drv.app.prompt.app.is_running                    # the session goes on
+            # the session goes on: the input runs again once the command returns (each line is one run of it)
+            wait_until(lambda: drv.app.prompt.app.is_running, what="the input to come back")
         drv.send("/qiut\r")
         wait_until(lambda: "No command /qiut" in drv.out, what="the typo")
         wait_until(lambda: drv.app.prompt.buffer.text == "/qiut", what="the typo back to correct")
