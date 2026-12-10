@@ -6,6 +6,11 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+### Added
+- `/trim` frees context: the output of commands from before your last message becomes a line naming a file that
+  holds it, so the model can read it again, and the model is told. On long tasks a local model's context filled
+  with whole files it had read and never cut down; the full context and 85% warnings now mention `/trim`.
+
 ### Changed
 - The model is told that each bash command starts in the session's folder, that the status line no longer has a
   cost, and to do what the task asks without extras beyond it. With Qwen4-35B-A3B on llama.cpp this about halved

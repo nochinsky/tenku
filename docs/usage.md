@@ -119,6 +119,7 @@ sharing.
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.tenku/trash`) |
 | `/init` | ask the model to write an AGENTS.md for this repository |
 | `/context` | open the model's editable transcript in `$EDITOR` |
+| `/trim` | free context: older command output becomes a pointer to a file holding it (next reply re-reads) |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
 | `/undo` | restore the files to before one of your messages, one turn at a time |

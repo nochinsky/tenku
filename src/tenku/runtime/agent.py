@@ -254,6 +254,18 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
 
 
 IMAGE_TOKENS_EST = 1500                # a rough per-image figure for the display's estimate (not billed, not sent)
+# /trim: what a cut tool result becomes, and the length below which a result is left alone (the stub would not be
+# much shorter than it)
+TRIMMED = "[cut by the user to free context; full output: {path}]"
+TRIM_MIN_CHARS = 400
+
+
+def text_of_user(item: dict[str, Any]) -> str:
+    """The text of a user message: a string, or the text parts of a list."""
+    content = item.get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(str(p.get("text", "")) for p in content or [] if isinstance(p, dict))
 
 
 def text_size(value: Any) -> tuple[int, int]:
@@ -729,6 +741,49 @@ class Agent:
         # An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does.
         if good and not self.edited_pending:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
+
+    def trim_outputs(self) -> dict[str, Any] | None:
+        """The person's /trim: tool results from before their last message become a stub naming a file that holds the
+        result exactly as the model saw it, so nothing is lost to the model. Short results and ones already cut stay.
+        Returns {"cut", "chars", "tokens_before", "tokens_after"} (the token figures estimated), or None when there
+        is nothing to cut."""
+        with self._session_lock():
+            self.sync()                                   # another terminal's turns, and an edit not yet sent
+            self.load_transcript_if_edited(when="between turns")
+            return self._trim_outputs()
+
+    def _trim_outputs(self) -> dict[str, Any] | None:
+        last = max((i for i, it in enumerate(self.items) if it.get("role") == "user"
+                    and not text_of_user(it).startswith("[harness]")), default=None)
+        if last is None:
+            return None
+        old, items, chars = self.items, [dict(it) for it in self.items], 0
+        cut: list[int] = []
+        for i in range(last):
+            content = items[i].get("content")
+            if items[i].get("role") != "tool" or not isinstance(content, str) or len(content) <= TRIM_MIN_CHARS \
+                    or content.startswith(TRIMMED[:20]):
+                continue
+            path = self.out_dir / f"cut_t{self.meta['turn']:03d}_{len(cut) + 1}.txt"
+            n = 1
+            while path.exists():                          # a second /trim at the same turn
+                n += 1
+                path = self.out_dir / f"cut_t{self.meta['turn']:03d}_{len(cut) + 1}_{n}.txt"
+            path.write_text(content, encoding="utf-8", errors="replace")
+            items[i]["content"] = TRIMMED.format(path=path)
+            chars += len(content) - len(items[i]["content"])
+            cut.append(i)
+        if not cut:
+            return None
+        t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
+        t1, _, _ = estimate_tokens(t0, old, items)
+        self.items, self.context_est = items, t1
+        self.notes.append(f"[harness] the user trimmed the output of {len(cut)} earlier command"
+                          f"{'s' * (len(cut) != 1)} to free context; each says where its full output is.")
+        self.journal("trim", items=cut, chars=chars, tokens_before=t0 or None, tokens_after_est=t1)
+        self.save_transcript()
+        self.save_meta()
+        return {"cut": len(cut), "chars": chars, "tokens_before": t0 or None, "tokens_after": t1}
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
