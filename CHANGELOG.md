@@ -6,6 +6,11 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+### Changed
+- The model is told that each bash command starts in the session's folder, that the status line no longer has a
+  cost, and to do what the task asks without extras beyond it. With Qwen4-35B-A3B on llama.cpp this about halved
+  the time of open-ended tasks (no `cd` to the folder before every command, less polishing after the work is done).
+
 ## [0.7.0] - 2026-12-10
 
 ### Changed

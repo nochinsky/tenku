@@ -99,8 +99,27 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
             f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
+    assert "beyond what was asked cost time and are not wanted" in sent
+    assert "cost so far" not in sent                                # local models only: there is no price to report
     assert [t["function"]["name"] for t in srv.requests[0]["tools"]] == ["bash"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
+    described = srv.requests[0]["tools"][0]["function"]["description"]
+    assert "starts in the working folder (cwd in <environment>)" in described
+    assert "config.json" not in described.split("timeout_s")[0]    # the model never sees config.json's workdir
+
+
+def test_each_bash_call_starts_in_the_workdir(tmp_path):
+    """What the bash description promises: cd and variables from one call are gone in the next."""
+    srv = FakeModel([[call("bash", 1, command="cd / && export TENKU_X=1 && pwd")],
+                     [call("bash", 2, command='pwd; echo "x=${TENKU_X:-unset}"')], [say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    outs = tool_outputs(transcript(h))
+    assert outs[0].startswith("/\n")
+    assert outs[1].startswith(f"{(tmp_path / 'work').resolve()}\nx=unset")
 
 
 def test_api_key_is_sent_only_from_the_configured_variable(tmp_path, monkeypatch):

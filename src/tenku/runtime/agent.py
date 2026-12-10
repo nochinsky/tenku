@@ -132,8 +132,10 @@ def tool_specs(user: str = "root") -> list[dict[str, Any]]:
         "type": "function",
         "name": "bash",
         "description": (
-            f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
-            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
+            f"Run a bash command (bash -lc) as {user}. Every call is a new shell that starts in the working folder "
+            "(cwd in <environment>), so cd and variables do not carry over between calls. Returns combined "
+            "stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from "
+            "config.json). For a job that "
             "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
         ),
         "parameters": {
