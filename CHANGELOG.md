@@ -6,6 +6,8 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Changed
 - Tenku is now for local models only. It talks to one OpenAI-compatible Chat Completions server you run yourself
   (llama.cpp, vLLM, Ollama, LM Studio, a gateway), and `tenku connect [ADDRESS]` (`/connect` in a session) sets it
