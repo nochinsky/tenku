@@ -16,7 +16,11 @@ The model runs on a server the person starts (llama.cpp, vLLM, Ollama, LM Studio
 one API they all serve, OpenAI-compatible Chat Completions. There is no account, sign-in, cloud API or price table.
 
 **Design rule:** minimal for the model, complete for the human. Anything that decides for the model (plan mode,
-todo tools, sub-agents, automatic compaction, approval prompts) is out of scope by default. Anything the model sees
+todo tools, sub-agents, approval prompts) is out of scope by default. The one exception is the context limit
+(`Agent.manage_context`): at 80% of the window the output of all but the last 10 commands becomes a line naming the
+file that holds it, then, if that is not enough, reasoning from before the person's latest message goes. It never
+summarizes: masking old output matched summaries at half the cost (arXiv 2508.21433), and models of this size do
+not manage their own context (arXiv 2610.34425). Anything the model sees
 (`prompt.md`, `tool_specs`, the status line, `[harness]` notes, `session.context_block`) changes how the model
 works: change it deliberately.
 

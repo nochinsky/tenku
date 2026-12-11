@@ -73,7 +73,9 @@ footer says `server effort`. Switching to a model with `/model` asks for its eff
 change what is sent for that model, with the one you last picked for it first: the efforts a llama.cpp server says
 the model's chat template takes (it lists them in `/props`), else `reasoning_effort` for the models known to take it
 (Qwen3 and later, gpt-oss), else none. `/effort` changes it for the current model. Each pick is remembered per model,
-so new sessions on that model start with it.
+so new sessions on that model start with it. A higher effort is not always better on a local server: with
+Qwen4-35B-A3B and a 204,800-token window, `xhigh` filled the window with reasoning on long tasks and did worse than
+the default `high`.
 
 Tenku leaves the decisions to the model, so it works best with a strong one; a smaller model may do better in a
 harness that decides more for it.
@@ -81,7 +83,14 @@ harness that decides more for it.
 ## In a session
 
 The conversation scrolls up: your messages, the model's replies as rendered Markdown, a run of commands as one line
-("Read 2 files, ran 3 shell commands"), and a line whenever the model edits its own context. A command that failed
+("Read 2 files, ran 3 shell commands"), and a line whenever the model edits its own context.
+
+When the context reaches 80% of the window, Tenku cuts the output of all but the model's last 10 commands: each
+becomes a line naming the file under the session's `log/outputs` that holds it, so the model can read it again.
+If that is not enough, the model's reasoning from before your latest message (earlier tasks) goes too. Nothing is
+summarized, the model is told, and a line in the conversation says how much was freed. The next reply starts
+slower while a local server reads the shortened conversation; cuts come in chunks so that this is rare.
+`"context_management": "off"` in `~/.tenku/config.json` turns it off. A command that failed
 stays under that line with how it ended and the end of its output; Ctrl-O shows every command with all of its output.
 While the model works, a line above the input names the command that is running and for how long. Below sit the
 input and a footer with the model, context use and, with a llama.cpp server, the last reply's speed.
@@ -229,6 +238,7 @@ With `--json`, stdout carries one JSON object per line instead:
 | `tool_start` | `name`, `args` | before a tool runs |
 | `tool_end` | `name`, `result` | after it |
 | `context_edit` | counts before and after, `when` | the model (or you) edited the transcript |
+| `context_freed` | `cut`, `reasoning_dropped`, `tokens_before`, `tokens_after_est` | Tenku freed context |
 | `retry` | `reason`, `status`, `wait_s`, `attempt` | a failed model call is tried again (its streamed text is sent again) |
 | `result` | `status`, `summary`, `session`, `model`, `usage` | last |
 

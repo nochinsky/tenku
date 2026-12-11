@@ -37,8 +37,9 @@ The design rule is **minimal for the model, complete for the human**: changes th
 
 - What the model sees (`prompt.md`, the tool descriptions in `tool_specs`, the status line, harness notes, the
   first message's context block in `session.context_block`) is not changed as part of another task. Ask first.
-- Do not add a feature that decides something for the model: no plan mode, todo tool, sub-agent tool, automatic
-  compaction or approval prompt.
+- Do not add a feature that decides something for the model: no plan mode, todo tool, sub-agent tool or approval
+  prompt. The one exception is the context limit: near it, the harness hides old command output (kept whole in
+  files) and then reasoning from before the person's latest message. It never summarizes or rewrites anything.
 - A change in behaviour comes with a test. Never call a real model API from a test.
 - The version lives in two places that must match: `__version__` in `src/tenku/__init__.py` and `VERSION` in
   `src/tenku/runtime/agent.py`. Releases are cut as in [docs/releasing.md](docs/releasing.md).

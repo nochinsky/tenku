@@ -78,6 +78,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "status_line": True,
     "max_turns": 1000,
     "context_window": None,
+    "context_management": "auto",
     "reasoning_levels": None,
     "server_progress": None,
     "shell_environment_policy": None,
@@ -108,6 +109,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "status_line": "append a one-line status (turn, context size, tokens, elapsed) after every turn",
         "max_turns": "the loop stops after this many turns",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
+        "context_management": "auto | off: at 80% of context_window the framework cuts the output of all but the "
+                              "last 10 commands (each kept in a file), then reasoning from before the person's "
+                              "latest message; it never summarizes",
         "server_progress": "ask the server for its progress reading a long prompt (llama.cpp's "
                            "return_progress), shown while it reads and keeping the connection alive; set for llama.cpp",
         "reasoning_levels": "the efforts the model's server lists (llama.cpp's /props); only these are "
@@ -254,10 +258,19 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
 
 
 IMAGE_TOKENS_EST = 1500                # a rough per-image figure for the display's estimate (not billed, not sent)
-# /trim: what a cut tool result becomes, and the length below which a result is left alone (the stub would not be
-# much shorter than it)
+# What a cut tool result becomes (/trim, and the harness near the context limit), and the length below which a
+# result is left alone (the stub would not be much shorter than it)
 TRIMMED = "[cut by the user to free context; full output: {path}]"
+CUT_AUTO = "[cut by the framework to free context; full output: {path}]"
+CUT_PREFIX = "[cut by the "
 TRIM_MIN_CHARS = 400
+# context_management "auto": from AUTO_AT of the window, the output of all but the last AUTO_KEEP commands is cut, then,
+# if still needed, reasoning from before the person's latest message. Masking old output and keeping the last 10
+# matched or beat LLM summaries at half the cost (arXiv 2508.21433); models of this size do not manage their own
+# context (arXiv 2610.34425). It runs in one go, rarely, because a local server reads the prompt again after each cut.
+AUTO_AT = 0.8
+AUTO_KEEP = 10
+AUTO_MIN_GAIN = 0.05
 
 
 def text_of_user(item: dict[str, Any]) -> str:
@@ -752,27 +765,90 @@ class Agent:
             self.load_transcript_if_edited(when="between turns")
             return self._trim_outputs()
 
-    def _trim_outputs(self) -> dict[str, Any] | None:
-        last = max((i for i, it in enumerate(self.items) if it.get("role") == "user"
+    def last_user_index(self) -> int | None:
+        """The person's latest message (harness notes and the status line are user items too, and do not count)."""
+        return max((i for i, it in enumerate(self.items) if it.get("role") == "user"
                     and not text_of_user(it).startswith("[harness]")), default=None)
+
+    def _cuttable(self, upto: int, keep: int) -> list[int]:
+        """Tool results before index *upto*, other than the last *keep* tool results, that are long enough to cut and
+        not cut already."""
+        tools = [i for i, it in enumerate(self.items) if it.get("role") == "tool"]
+        kept = set(tools[-keep:]) if keep > 0 else set()
+        return [i for i in tools if i < upto and i not in kept and isinstance(self.items[i].get("content"), str)
+                and len(self.items[i]["content"]) > TRIM_MIN_CHARS
+                and not self.items[i]["content"].startswith(CUT_PREFIX)]
+
+    def _cut_results(self, upto: int, keep: int, stub: str) -> tuple[list[dict[str, Any]], list[int], int]:
+        """Those tool results become *stub*, each kept whole in a file under log/outputs. Returns (new items, indexes
+        cut, characters removed)."""
+        items, cut, chars = [dict(it) for it in self.items], self._cuttable(upto, keep), 0
+        for k, i in enumerate(cut, 1):
+            content = items[i]["content"]
+            path = self.out_dir / f"cut_t{self.meta['turn']:03d}_{k}.txt"
+            n = 1
+            while path.exists():                          # a second cut at the same turn
+                n += 1
+                path = self.out_dir / f"cut_t{self.meta['turn']:03d}_{k}_{n}.txt"
+            path.write_text(content, encoding="utf-8", errors="replace")
+            items[i]["content"] = stub.format(path=path)
+            chars += len(content) - len(items[i]["content"])
+        return items, cut, chars
+
+    def manage_context(self) -> dict[str, Any] | None:
+        """context_management "auto", before each model call: once the context reaches AUTO_AT of the window, cut
+        the output of all but the last AUTO_KEEP commands; if the estimate is still over, drop the reasoning from
+        before the person's latest message (earlier tasks). Never summarizes or rewrites. Nothing is done unless it
+        frees AUTO_MIN_GAIN of the window, so cuts come in chunks rather than one output per turn, each of which
+        would have the server read the prompt again. Returns what was done, or None; when nothing is worth cutting
+        the request goes as it is, and a full window ends the turn as before."""
+        window = int(self.cfg.get("context_window") or 0)
+        t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
+        if self.cfg.get("context_management", "auto") != "auto" or not window or t0 < AUTO_AT * window:
+            return None
+        old, last = self.items, self.last_user_index()
+        cut = self._cuttable(len(old), AUTO_KEEP)
+        preview = [dict(it) for it in old]
+        for i in cut:                                     # the stub's length, before any file is written
+            preview[i]["content"] = CUT_AUTO.format(path=self.out_dir / "cut_t000_00.txt")
+        t1 = estimate_tokens(t0, old, preview)[0] or t0
+        thinking: list[int] = []
+        if t1 >= AUTO_AT * window and last:
+            thinking = [i for i in range(last) if old[i].get("role") == "assistant"
+                        and (old[i].get("reasoning_content") or old[i].get("reasoning"))]
+            for i in thinking:
+                preview[i] = {k: v for k, v in preview[i].items() if k not in ("reasoning_content", "reasoning")}
+            t1 = estimate_tokens(t0, old, preview)[0] or t1
+        if t0 - t1 < AUTO_MIN_GAIN * window:
+            return None
+        items, cut, chars = self._cut_results(len(old), AUTO_KEEP, CUT_AUTO)
+        for i in thinking:
+            items[i] = {k: v for k, v in items[i].items() if k not in ("reasoning_content", "reasoning")}
+        t1 = estimate_tokens(t0, old, items)[0]
+        dropped = len(thinking)
+        self.items, self.context_est = items, t1
+        full = f"[harness] the context was {100 * t0 / window:.0f}% full, so the framework"
+        if cut:
+            note = (f"{full} cut the output of {len(cut)} earlier command{'s' * (len(cut) != 1)} (all but your last "
+                    f"{AUTO_KEEP}); each says where its full output is.")
+            note += " It also removed your reasoning from before the user's latest message." if dropped else ""
+        else:                                             # every older output was cut before
+            note = f"{full} removed your reasoning from before the user's latest message."
+        self.notes.append(note)
+        done = {"cut": len(cut), "chars": chars, "reasoning_dropped": dropped, "tokens_before": t0,
+                "tokens_after_est": t1, "window": window}
+        self.journal("context_managed", items=cut, **done)
+        self.observe("context_managed", **done)
+        self.save_transcript()
+        self.save_meta()
+        return done
+
+    def _trim_outputs(self) -> dict[str, Any] | None:
+        last = self.last_user_index()
         if last is None:
             return None
-        old, items, chars = self.items, [dict(it) for it in self.items], 0
-        cut: list[int] = []
-        for i in range(last):
-            content = items[i].get("content")
-            if items[i].get("role") != "tool" or not isinstance(content, str) or len(content) <= TRIM_MIN_CHARS \
-                    or content.startswith(TRIMMED[:20]):
-                continue
-            path = self.out_dir / f"cut_t{self.meta['turn']:03d}_{len(cut) + 1}.txt"
-            n = 1
-            while path.exists():                          # a second /trim at the same turn
-                n += 1
-                path = self.out_dir / f"cut_t{self.meta['turn']:03d}_{len(cut) + 1}_{n}.txt"
-            path.write_text(content, encoding="utf-8", errors="replace")
-            items[i]["content"] = TRIMMED.format(path=path)
-            chars += len(content) - len(items[i]["content"])
-            cut.append(i)
+        old = self.items
+        items, cut, chars = self._cut_results(last, 0, TRIMMED)
         if not cut:
             return None
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
@@ -1306,6 +1382,7 @@ class Agent:
                 return "stopped_max_turns", f"max_turns={self.cfg.get('max_turns')} reached"
             self._check_cancel()
             self.load_transcript_if_edited()
+            self.manage_context()
             self.flush_notes()
             for text, images in self.take_pending():
                 self.items.append(self.provider.user([{"type": "input_text", "text": valid_text(text)}, *images]))

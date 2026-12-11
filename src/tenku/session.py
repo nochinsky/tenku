@@ -33,7 +33,7 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms",
-                 "context_window", "max_output_tokens", "model_options")
+                 "context_window", "context_management", "max_output_tokens", "model_options")
 RETRY_BUDGET_S = None
 # Settings that belong to one server: switching servers keeps each one's (connections.py).
 SERVER_SETTINGS = ("model", "api_base", "api_key_env", "request_extra", "context_window",
@@ -591,6 +591,9 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             from tenku.ui import edit_note
             note = edit_note({**ev, "before": ev.get("items_before"), "after": ev.get("items_after")})
             out += [f"> ↺ {who} the context: {note}", ""]
+        elif kind == "context_managed":
+            from tenku.ui import freed_note
+            out += [f"> ✂ Tenku freed context: {freed_note(ev)}", ""]
         elif kind == "interrupt":
             out += ["> ⏹ interrupted", ""]
     m = meta

@@ -142,6 +142,9 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
                    "after": ev.get("items_after"), "tokens_before": ev.get("tokens_before"),
                    "tokens_after_est": ev.get("tokens_after_est"), "images_before": ev.get("images_before"),
                    "images_after": ev.get("images_after"), "viewed": ev.get("viewed")}
+        elif kind == "context_managed":
+            yield {"kind": "freed", **{k: ev.get(k) for k in ("cut", "reasoning_dropped", "tokens_before",
+                                                               "tokens_after_est")}}
         elif kind == "interrupt":
             yield {"kind": "interrupt", "ts": ev.get("ts")}
         elif kind == "reasoning":
@@ -336,6 +339,9 @@ def export_html(d: Path) -> str:
             who = "You edited the context" if e["you"] else "The model edited its context"
             from tenku.ui import edit_note
             out.append(f'<div class="note">✂ {who}: {html.escape(edit_note(e))}</div>')
+        elif k == "freed":
+            from tenku.ui import freed_note
+            out.append(f'<div class="note">✂ Tenku freed context: {html.escape(freed_note(e))}</div>')
         elif k == "interrupt":
             out.append('<div class="note">Interrupted</div>')
         elif k == "refusal":

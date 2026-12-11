@@ -19,7 +19,7 @@ copyright notice ([LICENSE](../LICENSE)); the paper that describes the design is
 | Translated READMEs, code of conduct, support/security policies, issue/PR templates | Microsoft project boilerplate |
 | PyPI release and nightly live-provider workflows, `docs/releasing.md`, `install.sh` | publish/install upstream's package |
 | Harbor benchmark adapter (`integrations/`), container mode (`runtime/run.sh`), `docs/benchmarks.md`, the Python 3.9 / stdlib-only rule for `runtime/` | not benchmarking; Python 3.14+ and libraries allowed |
-| Opt-in context compaction (`runtime/compaction.py`) | the model manages its own context |
+| Opt-in context compaction (`runtime/compaction.py`) | it summarized; Tenku cuts old output (`context_management`) |
 | Hand-written networking: urllib HTTP, `runtime/wsclient.py` (WebSocket) | replaced by httpx2 in `runtime/net.py`; an upstream fix to the transport will not apply as is |
 | Service presets for DeepSeek, Moonshot Kimi, Alibaba Qwen, Z.ai / Zhipu GLM, MiniMax, xAI, Groq and Mistral, and their vendor-specific effort fields | kept: OpenAI, Anthropic, OpenRouter, Gemini, llama.cpp; the rest are reached through OpenRouter. Model-family rules (reasoning sent back, Mistral tool IDs) stay |
 | Gateway support (`gateway` setting, `docs/gateway.md`, `accounts`, `/model` switching APIs mid-session and the transcript conversion behind it) | no gateway is used |

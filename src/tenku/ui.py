@@ -165,6 +165,16 @@ def edit_note(data: dict[str, Any]) -> str:
     return note
 
 
+def freed_note(data: dict[str, Any]) -> str:
+    """What the framework freed near the context limit: "cut the output of 23 older commands · 168K → ≈104K tokens"."""
+    n, r = int(data.get("cut") or 0), int(data.get("reasoning_dropped") or 0)
+    parts = [f"cut the output of {n} older command{'s' * (n != 1)}"] if n else []
+    parts += [f"dropped the reasoning of {r} step{'s' * (r != 1)} before your last message"] if r else []
+    t0, t1 = data.get("tokens_before"), data.get("tokens_after_est")
+    sizes = f" · {kfmt(t0)} → ≈{kfmt(t1)} tokens" if t0 and t1 is not None else ""
+    return ", ".join(parts) + sizes
+
+
 def viewed_note(viewed: list[dict[str, Any]]) -> str:
     """The images a model put into its context to view them: "2 images · 1400×954, 1400×954"."""
     sizes = [f"{v['w']}×{v['h']}" if v.get("w") else f"a link, not image data ({tui.fit(v['link'], 60)})"
@@ -825,6 +835,8 @@ class Renderer:
             self.tool_end(data["name"], data["args"], str(data["result"]))
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
+        elif kind == "context_managed":
+            self.context_freed(data)
         elif kind == "delivered":
             self.user(str(data.get("text", "")))
         elif kind == "timings" and missed_cache(data):
@@ -1123,6 +1135,16 @@ class Renderer:
         t.append(edit_note(data))
         self.c.print(t)
 
+    def context_freed(self, data: dict[str, Any]) -> None:
+        """The framework freed context near the window's limit (context_management "auto")."""
+        self.close_line()
+        self.gap("edit")
+        t = Text(" ◆ ")
+        t.append("Tenku freed context", style="bold")
+        t.append(" · ", style="dim")
+        t.append(freed_note(data))
+        self.c.print(t)
+
     def images_viewed(self, data: dict[str, Any]) -> None:
         """A transcript edit that only put images in, the way the prompt tells the model to view one: a branch of the
         thread like a tool call, not the context-edit stage."""
@@ -1161,6 +1183,8 @@ class Renderer:
                     "images_before": entry.get("images_before"), "images_after": entry.get("images_after"),
                     "viewed": entry.get("viewed")}
             self.images_viewed(data) if data["viewed"] else self.context_edit(data)
+        elif k == "freed":
+            self.context_freed(entry)
         elif k == "interrupt":
             self.interrupted()
         elif k == "turn_end" and entry.get("status") not in (None, "replied", "done"):
@@ -1281,6 +1305,10 @@ class Interactive:
             self._said += (data.get("data") or {}).get("delta", "")
         elif kind == "retry":
             self._said = ""                               # the call streams the whole reply again
+        if kind == "context_managed" and data.get("window") and data.get("tokens_after_est") is not None:
+            # the bar moves now; the next request reports the real size
+            self.context_estimate = (min(1.0, data["tokens_after_est"] / data["window"]),
+                                     self.agent.meta.get("last_context_tokens"))
         with self.hold_lock:
             if kind == "transcript_edit" and self.held is None and self.context_edited(data):
                 return
@@ -2952,6 +2980,8 @@ class JsonEvents:
             self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
+        elif kind == "context_managed":
+            self.emit({"type": "context_freed", **data})
         elif kind in ("retry", "timings"):
             self.emit({"type": kind, **data})
 
