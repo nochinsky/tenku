@@ -7,16 +7,15 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 ## [Unreleased]
 
 ### Added
-- `/trim` frees context: the output of commands from before your last message becomes a line naming a file that
-  holds it, so the model can read it again, and the model is told. On long tasks a local model's context filled
-  with whole files it had read and never cut down; the full context and 85% warnings now mention `/trim`.
-
 - Near the context limit Tenku frees context by itself (`context_management`, on by default): at 80% of the window
-  the output of all but the model's last 10 commands becomes a line naming the file that holds it, and if that is
-  not enough, reasoning from before your latest message goes. It never summarizes, and the model is told. With
-  Qwen4-35B-A3B the model never cut its own context, and a session of two tasks filled a 204,800-token window.
+  the output of all but the model's last 10 commands becomes a line naming the file that holds it, and if that
+  leaves more than 60%, reasoning from before your latest message goes too. It never summarizes, and the model is
+  told. With Qwen4-35B-A3B the model never cut its own context, and a session of two tasks filled a 204,800-token
+  window; with it on, a session of four tasks finished in a 131,072-token window where one without it ran out.
 
 ### Changed
+- The system prompt no longer tells the model to manage its context by editing its transcript; it only says how to
+  view an image. Local models never did it unasked, and when asked they rewrote command output into summaries.
 - The model is told that each bash command starts in the session's folder, that the status line no longer has a
   cost, and to do what the task asks without extras beyond it. With Qwen4-35B-A3B on llama.cpp this about halved
   the time of open-ended tasks (no `cd` to the folder before every command, less polishing after the work is done).

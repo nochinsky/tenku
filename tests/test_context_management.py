@@ -1,5 +1,5 @@
 """context_management "auto": near the context limit the framework cuts the output of all but the last 10 commands
-(each kept whole in a file), and only if that is not enough the reasoning from before the person's latest message.
+(each kept whole in a file), and if that leaves it over 60% the reasoning from before the person's latest message.
 It never summarizes, and it does nothing unless that frees a worthwhile share of the window."""
 from __future__ import annotations
 
@@ -98,15 +98,30 @@ def test_reasoning_from_before_the_latest_message_goes_only_when_cutting_output_
                            "the user's latest message."]
 
 
-def test_when_cutting_output_is_enough_the_reasoning_stays(tmp_path):
+def long_session(first_outputs: int) -> list:
+    """Two tasks; the first four of 14 command outputs are *first_outputs* characters long, the rest 1,800."""
     items = [{"role": "user", "content": "first task"}]
     for n in range(14):
-        items += [bash_call(f"c{n}"), {"role": "tool", "tool_call_id": f"c{n}", "content": f"out{n}-" * 300}]
-    items += [{"role": "user", "content": "second task"}]
-    h, agent = agent_with(tmp_path, items)
+        size = first_outputs if n < 4 else 1800
+        items += [bash_call(f"c{n}"), {"role": "tool", "tool_call_id": f"c{n}", "content": ("x" * size)}]
+    return items + [{"role": "user", "content": "second task"}]
+
+
+def test_when_cutting_output_gets_well_under_the_limit_the_reasoning_stays(tmp_path):
+    h, agent = agent_with(tmp_path, long_session(first_outputs=60_000))
     done = agent.manage_context()
     assert done["cut"] == 4 and done["reasoning_dropped"] == 0
+    assert done["tokens_after_est"] < 0.6 * WINDOW
     assert all("reasoning_content" in it for it in transcript(h) if it.get("tool_calls"))
+
+
+def test_a_cut_that_would_leave_the_context_nearly_full_also_drops_earlier_reasoning(tmp_path):
+    """Only just under 80%, the next cut would come a few turns later, and each cut has the server read it all again."""
+    h, agent = agent_with(tmp_path, long_session(first_outputs=1800))
+    done = agent.manage_context()
+    assert done["cut"] == 4 and done["reasoning_dropped"] == 14
+    assert not any("reasoning_content" in it for it in transcript(h) if it.get("tool_calls"))
+    assert agent.notes[0].endswith("It also removed your reasoning from before the user's latest message.")
 
 
 def test_nothing_is_done_for_a_small_gain(tmp_path):

@@ -54,7 +54,6 @@ COMMAND_GROUPS = [
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
-        "/trim": "free context: cut the output of commands from before your last message (it stays on disk)",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
@@ -2017,9 +2016,8 @@ class Interactive:
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
         if status == "context_full":
             self.renderer.close_turn(Text(
-                f"The conversation no longer fits: {summary}. /trim cuts the output of earlier commands, /context "
-                "opens the transcript so you can cut it down (the model's own edits work the same way), /new starts "
-                "a fresh session, /model can switch to a model with a larger window.", style="err"))
+                f"The conversation no longer fits: {summary}. /context opens the transcript so you can cut it down, "
+                "/new starts a fresh session, /model can switch to a model with a larger window.", style="err"))
         elif status not in ("replied", "done"):
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
@@ -2028,8 +2026,7 @@ class Interactive:
         window = self.agent.cfg.get("context_window")
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
             self.renderer.notice(f"The context is {100 * self.agent.meta['last_context_tokens'] / window:.0f}% full. "
-                                 "The model sees this too and can trim its transcript; /trim or /context lets you "
-                                 "do it.", "warn")
+                                 "/context opens the transcript so you can cut it down.", "warn")
         return status in ("replied", "done")
 
     # ---- commands --------------------------------------------------------------------------------------------------- #
@@ -2269,24 +2266,6 @@ class Interactive:
         files = f"{len(done)} file{'s' * (len(done) != 1)}"
         self.say(f"Undone: {files} restored. The model will be told with your next message.", "ok")
 
-    def trim(self) -> None:
-        try:
-            done = self.agent.trim_outputs()
-        except SessionBusy as exc:
-            self.say(f"{exc}; trim it there.", "err")
-            return
-        if not done:
-            self.say("Nothing to trim: no long command output from before your last message.", "dim")
-            return
-        t0, t1, window = done["tokens_before"], done["tokens_after"], self.agent.cfg.get("context_window")
-        if window and t1 is not None:                     # the bar moves now; the next request reports the real size
-            self.context_estimate = (min(1.0, t1 / window), self.agent.meta.get("last_context_tokens"))
-        size = f"context about {t0:,} → {t1:,} tokens" if t0 and t1 is not None else f"{done['chars']:,} characters"
-        n = done["cut"]
-        self.say(f"Trimmed the output of {n} command{'s' * (n != 1)} ({size}). Each full output stays in the "
-                 "session's log/outputs; the model will be told with your next message, which starts slower while "
-                 "the server reads the shortened conversation again.", "ok")
-
     def help(self) -> None:
         """The commands by what they are for, then the keys in as many columns as the width takes."""
         def build() -> Any:
@@ -2450,8 +2429,6 @@ class Interactive:
             self.fork()
         elif cmd == "/status":
             self.status()
-        elif cmd == "/trim":
-            self.trim()
         elif cmd == "/context":
             editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
             path = self.dir / "transcript.json"

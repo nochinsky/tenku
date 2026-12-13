@@ -5,11 +5,12 @@ description of what it owns, and this page links them into one picture.
 
 ## The idea in one paragraph
 
-The model gets a ~200-word system prompt (`src/tenku/prompt.md`), **one tool (`bash`)**, and a file it may edit:
-`transcript.json`, its own context. After every turn the harness appends one status line (turn, context size,
-tokens, time). Everything else — planning, reading files, deciding what to forget — is left to the model. The
-human side (terminal UI, sessions, undo, export, the server connection) can be as rich as you like; the model side
-stays this small on purpose. The paper ([arXiv 2612.02442](https://arxiv.org/abs/2612.02442)) argues and measures
+The model gets a ~150-word system prompt (`src/tenku/prompt.md`) and **one tool (`bash`)**. Its context is a file,
+`transcript.json`, which the person can edit (`/context`) and the model can add an image to. After every turn the
+harness appends one status line (turn, context size, tokens, time). Planning, reading files and how to do the task
+are left to the model; what to forget near the context limit is not (below). The human side (terminal UI,
+sessions, undo, export, the server connection) can be as rich as you like; the model side stays this small on
+purpose. The paper ([arXiv 2612.02442](https://arxiv.org/abs/2612.02442)) argues and measures
 why.
 
 The model runs on a server the person starts (llama.cpp, vLLM, Ollama, LM Studio) and Tenku reaches it through the
@@ -18,9 +19,9 @@ one API they all serve, OpenAI-compatible Chat Completions. There is no account,
 **Design rule:** minimal for the model, complete for the human. Anything that decides for the model (plan mode,
 todo tools, sub-agents, approval prompts) is out of scope by default. The one exception is the context limit
 (`Agent.manage_context`): at 80% of the window the output of all but the last 10 commands becomes a line naming the
-file that holds it, then, if that is not enough, reasoning from before the person's latest message goes. It never
-summarizes: masking old output matched summaries at half the cost (arXiv 2508.21433), and models of this size do
-not manage their own context (arXiv 2610.34425). Anything the model sees
+file that holds it, then, if that leaves more than 60%, reasoning from before the person's latest message goes.
+It never summarizes: masking old output matched summaries at half the cost (arXiv 2508.21433), and models of this
+size do not manage their own context (arXiv 2610.34425). Anything the model sees
 (`prompt.md`, `tool_specs`, the status line, `[harness]` notes, `session.context_block`) changes how the model
 works: change it deliberately.
 

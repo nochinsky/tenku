@@ -110,8 +110,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_turns": "the loop stops after this many turns",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
         "context_management": "auto | off: at 80% of context_window the framework cuts the output of all but the "
-                              "last 10 commands (each kept in a file), then reasoning from before the person's "
-                              "latest message; it never summarizes",
+                              "last 10 commands (each kept in a file), then, above 60%, reasoning from before the "
+                              "person's latest message; it never summarizes",
         "server_progress": "ask the server for its progress reading a long prompt (llama.cpp's "
                            "return_progress), shown while it reads and keeping the connection alive; set for llama.cpp",
         "reasoning_levels": "the efforts the model's server lists (llama.cpp's /props); only these are "
@@ -258,17 +258,18 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
 
 
 IMAGE_TOKENS_EST = 1500                # a rough per-image figure for the display's estimate (not billed, not sent)
-# What a cut tool result becomes (/trim, and the harness near the context limit), and the length below which a
-# result is left alone (the stub would not be much shorter than it)
-TRIMMED = "[cut by the user to free context; full output: {path}]"
+# What a cut tool result becomes near the context limit, and the length below which a result is left alone (the stub
+# would not be much shorter than it)
 CUT_AUTO = "[cut by the framework to free context; full output: {path}]"
 CUT_PREFIX = "[cut by the "
 TRIM_MIN_CHARS = 400
 # context_management "auto": from AUTO_AT of the window, the output of all but the last AUTO_KEEP commands is cut, then,
-# if still needed, reasoning from before the person's latest message. Masking old output and keeping the last 10
-# matched or beat LLM summaries at half the cost (arXiv 2508.21433); models of this size do not manage their own
-# context (arXiv 2610.34425). It runs in one go, rarely, because a local server reads the prompt again after each cut.
+# if that leaves more than AUTO_TARGET, reasoning from before the person's latest message. Masking old output and
+# keeping the last 10 matched or beat LLM summaries at half the cost (arXiv 2508.21433); models of this size do not
+# manage their own context (arXiv 2610.34425). It runs in one go, rarely, because a local server reads the prompt again
+# after each cut: a cut that only just got under AUTO_AT was followed by another a few turns later.
 AUTO_AT = 0.8
+AUTO_TARGET = 0.6
 AUTO_KEEP = 10
 AUTO_MIN_GAIN = 0.05
 
@@ -755,16 +756,6 @@ class Agent:
         if good and not self.edited_pending:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
-    def trim_outputs(self) -> dict[str, Any] | None:
-        """The person's /trim: tool results from before their last message become a stub naming a file that holds the
-        result exactly as the model saw it, so nothing is lost to the model. Short results and ones already cut stay.
-        Returns {"cut", "chars", "tokens_before", "tokens_after"} (the token figures estimated), or None when there
-        is nothing to cut."""
-        with self._session_lock():
-            self.sync()                                   # another terminal's turns, and an edit not yet sent
-            self.load_transcript_if_edited(when="between turns")
-            return self._trim_outputs()
-
     def last_user_index(self) -> int | None:
         """The person's latest message (harness notes and the status line are user items too, and do not count)."""
         return max((i for i, it in enumerate(self.items) if it.get("role") == "user"
@@ -797,11 +788,11 @@ class Agent:
 
     def manage_context(self) -> dict[str, Any] | None:
         """context_management "auto", before each model call: once the context reaches AUTO_AT of the window, cut
-        the output of all but the last AUTO_KEEP commands; if the estimate is still over, drop the reasoning from
-        before the person's latest message (earlier tasks). Never summarizes or rewrites. Nothing is done unless it
-        frees AUTO_MIN_GAIN of the window, so cuts come in chunks rather than one output per turn, each of which
-        would have the server read the prompt again. Returns what was done, or None; when nothing is worth cutting
-        the request goes as it is, and a full window ends the turn as before."""
+        the output of all but the last AUTO_KEEP commands; if the estimate is still over AUTO_TARGET, drop the
+        reasoning from before the person's latest message (earlier tasks). Never summarizes or rewrites. Nothing is
+        done unless it frees AUTO_MIN_GAIN of the window, so cuts come in chunks rather than one output per turn,
+        each of which would have the server read the prompt again. Returns what was done, or None; when nothing is
+        worth cutting the request goes as it is, and a full window ends the turn as before."""
         window = int(self.cfg.get("context_window") or 0)
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
         if self.cfg.get("context_management", "auto") != "auto" or not window or t0 < AUTO_AT * window:
@@ -813,7 +804,7 @@ class Agent:
             preview[i]["content"] = CUT_AUTO.format(path=self.out_dir / "cut_t000_00.txt")
         t1 = estimate_tokens(t0, old, preview)[0] or t0
         thinking: list[int] = []
-        if t1 >= AUTO_AT * window and last:
+        if t1 >= AUTO_TARGET * window and last:
             thinking = [i for i in range(last) if old[i].get("role") == "assistant"
                         and (old[i].get("reasoning_content") or old[i].get("reasoning"))]
             for i in thinking:
@@ -842,24 +833,6 @@ class Agent:
         self.save_transcript()
         self.save_meta()
         return done
-
-    def _trim_outputs(self) -> dict[str, Any] | None:
-        last = self.last_user_index()
-        if last is None:
-            return None
-        old = self.items
-        items, cut, chars = self._cut_results(last, 0, TRIMMED)
-        if not cut:
-            return None
-        t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
-        t1, _, _ = estimate_tokens(t0, old, items)
-        self.items, self.context_est = items, t1
-        self.notes.append(f"[harness] the user trimmed the output of {len(cut)} earlier command"
-                          f"{'s' * (len(cut) != 1)} to free context; each says where its full output is.")
-        self.journal("trim", items=cut, chars=chars, tokens_before=t0 or None, tokens_after_est=t1)
-        self.save_transcript()
-        self.save_meta()
-        return {"cut": len(cut), "chars": chars, "tokens_before": t0 or None, "tokens_after": t1}
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool

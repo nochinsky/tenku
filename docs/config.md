@@ -27,7 +27,7 @@ replaced by defaults and never written over.
 | `reasoning_effort` | `low` … `max`, or `null`: none sent | `null` | the connection's; `--effort` overrides it |
 | `api_key_env` | a variable name | `TENKU_API_KEY` | which key signs requests (see below) |
 | `context_window` | tokens | what the server says | the context the model is told it has |
-| `context_management` | `auto`, `off` | `auto` | at 80% of the window, cut old command output, then earlier reasoning |
+| `context_management` | `auto`, `off` | `auto` | at 80%: cut old command output, then (above 60%) earlier reasoning |
 | `max_output_tokens` | tokens | none: the server's | sent as `max_tokens` |
 | `request_extra` | an object | none | extra fields for every request, over the ones Tenku sets |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
