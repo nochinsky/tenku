@@ -335,10 +335,9 @@ def export_html(d: Path) -> str:
         elif k == "edit" and e.get("viewed"):
             from tenku.ui import viewed_note
             out.append('<div class="entry">' + _tool("", "View", viewed_note(e["viewed"]), "", "") + "</div>")
-        elif k == "edit":
-            who = "You edited the context" if e["you"] else "The model edited its context"
+        elif k == "edit" and e["you"]:
             from tenku.ui import edit_note
-            out.append(f'<div class="note">✂ {who}: {html.escape(edit_note(e))}</div>')
+            out.append(f'<div class="note">✂ You edited the context: {html.escape(edit_note(e))}</div>')
         elif k == "freed":
             from tenku.ui import freed_note
             out.append(f'<div class="note">✂ Tenku freed context: {html.escape(freed_note(e))}</div>')

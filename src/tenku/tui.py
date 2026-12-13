@@ -4,8 +4,6 @@ Everything the agent prints scrolls above. Below it, while the model works, the 
 (what it is doing, for how long, what is queued); then the input between two rules; then either suggestions for `/`
 commands and `@` files, the shortcut list (`?`), or a footer with the model and hints on the left and the context
 bar and the server's speed on the right.
-When the model shrinks its context the bar moves up to a stage above the input, plays a slam there (meter.py) and
-moves back.
 """
 from __future__ import annotations
 
@@ -715,8 +713,6 @@ class InputArea:
         self.flash_text, self.flash_until = "", 0.0
         self.last_ctrl_c = 0.0
         self.last_esc = 0.0
-        self.slam: meter.Slam | None = None
-        self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
         self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
@@ -835,25 +831,6 @@ class InputArea:
                 self.app.renderer.clear()
                 self.app.invalidate()
         self.app.create_background_task(edit())
-
-    def play_slam(self, before: float, after: float, note: str = "", by_model: bool = True,
-                  on_done: Callable[[], None] | None = None) -> None:
-        """Animate the context bar from `before` to `after` (shares of the window), redrawing at the slam's rate;
-        `on_done` runs as the stage closes, also when it is cut short."""
-        slam = self.slam = meter.Slam(before, after, note, by_model=by_model)
-
-        def tick() -> None:
-            try:
-                while self.slam is slam and not slam.done():
-                    self.app.invalidate()
-                    time.sleep(1 / meter.REFRESH)
-            finally:
-                if on_done:
-                    on_done()
-                if self.slam is slam:
-                    self.slam = None
-                self.app.invalidate()
-        threading.Thread(target=tick, daemon=True).start()
 
     def clear_input(self) -> None:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
@@ -1215,7 +1192,6 @@ class InputArea:
     # ---- layout ------------------------------------------------------------------------------------------------ #
     def _layout(self) -> HSplit:
         busy = Condition(lambda: self.host.busy)
-        staging = Condition(lambda: self.slam is not None)
 
         def prefix(line: int, wrap: int) -> Fragments:
             if line == 0 and wrap == 0:                 # in shell mode the typed ! is the mark (ShellMark)
@@ -1240,8 +1216,7 @@ class InputArea:
             Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy else []), height=1),
             ConditionalContainer(HSplit([Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
                                                 wrap_lines=False),
-                                         Window(height=1)]), filter=busy & ~staging),
-            ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
+                                         Window(height=1)]), filter=busy),
             Window(char="─", height=1, style=rule),
             ConditionalContainer(self.input_window, filter=~finding),
             ConditionalContainer(self.find_window, filter=finding),
@@ -1330,8 +1305,7 @@ class InputArea:
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and the server's speed on the right. A row too short for all of
         it first shortens the bar, then gives things up in this order: the bar (a percentage stays), the hint, the
-        rest of the right side. Something just said (a flash) takes the hint's place and is never given up. While a
-        slam plays the bar is up on the stage, so its place here stays empty."""
+        rest of the right side. Something just said (a flash) takes the hint's place and is never given up."""
         width = self._width()
         model, level, tail = self.host.footer_parts()
         flash = time.time() < self.flash_until
@@ -1346,7 +1320,7 @@ class InputArea:
             right: Fragments = [("class:dim", label)] if label else []
             if n:
                 cells = meter.footer(level or 0.0, n, self.host.palette, self.bar_kind)
-                right += [("", " " * len(cells))] if self.slam else [(c.style(), c.ch) for c in cells]
+                right += [(c.style(), c.ch) for c in cells]
             for text in box if with_box else []:
                 right.append(("class:dim", ("   " if right else "") + text))
             right.append(("", "  "))
@@ -1364,20 +1338,7 @@ class InputArea:
                 break
         else:                                                   # narrower still: what was just said, or the model
             left, right = ([("", "  ")] + hint if flash else [("class:dim", "  " + fit(model, max(width - 4, 1)))]), []
-        self.bar_origin = (max(0, width - size(right)) + get_cwidth(label), n or 12)
         return left + [("", " " * max(0, width - size(left) - size(right)))] + right
-
-    def _stage(self) -> Fragments:
-        if not self.slam:
-            return []
-        rows = meter.stage(self.slam, self._width(), self.host.palette, self.bar_origin, kind=self.bar_kind)
-        out: Fragments = []
-        for i, row in enumerate(rows):
-            if i:
-                out.append(("", "\n"))
-            out += [(c.style(), c.ch) for c in row]
-        return out
-
 
 # ---- pickers ---------------------------------------------------------------------------------------------------- #
 PICKER_ROWS = 10

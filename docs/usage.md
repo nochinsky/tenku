@@ -83,7 +83,7 @@ harness that decides more for it.
 ## In a session
 
 The conversation scrolls up: your messages, the model's replies as rendered Markdown, a run of commands as one line
-("Read 2 files, ran 3 shell commands"), and a line whenever the model edits its own context.
+("Read 2 files, ran 3 shell commands"), and a line when you edit the context yourself (`/context`).
 
 When the context reaches 80% of the window, Tenku cuts the output of all but the model's last 10 commands: each
 becomes a line naming the file under the session's `log/outputs` that holds it, so the model can read it again.

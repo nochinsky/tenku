@@ -20,6 +20,10 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
   cost, and to do what the task asks without extras beyond it. With Qwen4-35B-A3B on llama.cpp this about halved
   the time of open-ended tasks (no `cd` to the folder before every command, less polishing after the work is done).
 
+### Removed
+- The animation of the context bar when the model edited its context, and the line it left in the conversation.
+  The bar still follows any edit, and your own `/context` edits still get their line.
+
 ## [0.7.0] - 2026-12-10
 
 ### Changed

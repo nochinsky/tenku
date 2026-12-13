@@ -226,11 +226,12 @@ def test_renderer_shows_text_commands_output_and_context_edits():
     r("stream", {"event": "response.output_item.done", "data": {}})
     r("tool_start", {"name": "bash", "args": {"command": "pytest -q", "timeout_s": 600}})
     r("tool_end", {"name": "bash", "args": {}, "result": "\n".join(f"line {i}" for i in range(20)) + "\n[exit 1, 2.0s]"})
-    r("transcript_edit", {"when": "mid-turn", "before": 40, "after": 12})
+    r("transcript_edit", {"when": "mid-turn", "before": 40, "after": 12})          # the model's: not shown
+    r("transcript_edit", {"when": "between turns", "before": 12, "after": 9})
     out = buf.getvalue()
     assert " ├─ Checking the tests." in out and " ├─ $ pytest -q · timeout 10m 00s" in out
     assert " │    line 0" in out and "… +15 lines" in out and "line 19" in out and "exit 1 · 2.0s" in out
-    assert " ◆ The model edited its own context · 40 → 12 items" in out
+    assert " ◆ You edited the context · 12 → 9 items" in out and "40 → 12" not in out
 
 
 def test_live_commands_fold_into_one_summary_line_and_thinking_stays_out():

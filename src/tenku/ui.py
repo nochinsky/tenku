@@ -832,8 +832,10 @@ class Renderer:
             self.tool_start(data["name"], data["args"])
         elif kind == "tool_end":
             self.tool_end(data["name"], data["args"], str(data["result"]))
-        elif kind == "transcript_edit":
-            self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
+        elif kind == "transcript_edit" and data.get("viewed"):
+            self.images_viewed(data)
+        elif kind == "transcript_edit" and data.get("when") == "between turns":
+            self.context_edit(data)
         elif kind == "context_managed":
             self.context_freed(data)
         elif kind == "delivered":
@@ -1124,12 +1126,11 @@ class Renderer:
         self.c.print(Deferred(lambda: self.elbow(text.rstrip("\n").splitlines() or [""])), no_wrap=True, crop=False)
 
     def context_edit(self, data: dict[str, Any]) -> None:
-        """The line the context-edit stage ends on, printed the same way (meter.Slam.line)."""
+        """The person's own edit of the context (/context)."""
         self.close_line()
         self.gap("edit")
         t = Text(" ◆ ")
-        t.append("You edited the context" if data.get("when") == "between turns" else "The model edited its own context",
-                 style="bold")
+        t.append("You edited the context", style="bold")
         t.append(" · ", style="dim")
         t.append(edit_note(data))
         self.c.print(t)
@@ -1146,7 +1147,7 @@ class Renderer:
 
     def images_viewed(self, data: dict[str, Any]) -> None:
         """A transcript edit that only put images in, the way the prompt tells the model to view one: a branch of the
-        thread like a tool call, not the context-edit stage."""
+        thread like a tool call."""
         self.close_line()
         self.gap("tool")
         t0, t1 = int(data.get("tokens_before") or 0), data.get("tokens_after_est")
@@ -1264,9 +1265,6 @@ class Interactive:
         self.resumed = False
         self.cache_saved = 0                              # tokens of the server's cache kept when the session ended
         self.context_estimate: tuple[float, Any] | None = None
-        self.hold_lock = threading.RLock()
-        self.held: list[tuple[str, dict[str, Any]]] | None = None   # events printed after the stage's line
-        self.stage_closed = threading.Event()
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
@@ -1308,49 +1306,16 @@ class Interactive:
             # the bar moves now; the next request reports the real size
             self.context_estimate = (min(1.0, data["tokens_after_est"] / data["window"]),
                                      self.agent.meta.get("last_context_tokens"))
-        with self.hold_lock:
-            if kind == "transcript_edit" and self.held is None and self.context_edited(data):
-                return
-            if kind == "transcript_edit":                 # one stage at a time: a second edit just moves the bar
-                self.context_edited(data, play=False)
-            if self.held is not None:                     # the stage is up: the scrollback waits for its line
-                self.held.append((kind, data))
-                return
+        if kind == "transcript_edit":
+            self.context_edited(data)
         self.renderer(kind, data)
 
-    def context_edited(self, data: dict[str, Any], play: bool = True) -> bool:
+    def context_edited(self, data: dict[str, Any]) -> None:
         """Until the next request reports real usage, the bar shows the runtime's token estimate of the edited
-        context (not its byte size: an image is hundreds of KB of base64 but only a couple thousand tokens). When the
-        move is big enough to see it plays on the stage, and the stage's last line goes to the scrollback when it
-        closes, with whatever the model printed meanwhile after it (True)."""
-        before, window, t1 = self.context_level(), self.agent.cfg.get("context_window"), data.get("tokens_after_est")
-        if before is None or not window or t1 is None:
-            return False
-        after = min(1.0, t1 / window)
-        self.context_estimate = (after, self.agent.meta.get("last_context_tokens"))
-        if not play or not self.prompt or data.get("viewed") or abs(after - before) <= 0.005:
-            return False
-        self.held = []
-        self.stage_closed.clear()
-        self.prompt.play_slam(before, after, edit_note(data), by_model=data.get("when") != "between turns",
-                              on_done=lambda: self.release(("transcript_edit", data)))
-        return True
-
-    def release(self, first: tuple[str, dict[str, Any]] | None = None) -> None:
-        """The stage has closed: print its line, then what was held back behind it, in order."""
-        with self.hold_lock:
-            held, self.held = self.held or [], None
-            for kind, data in ([first] if first else []) + held:
-                self.renderer(kind, data)
-            self.stage_closed.set()
-
-    def wait_stage(self, cut: bool = False) -> None:
-        """Before a turn's last lines: let the context-edit stage close (or cut it short) so its line comes first."""
-        if self.held is None:
-            return
-        if cut and self.prompt:
-            self.prompt.slam = None                       # its ticker stops and releases what it held
-        self.stage_closed.wait(meter.TOTAL / meter.FPS + 1)
+        context (not its byte size: an image is hundreds of KB of base64 but only a couple thousand tokens)."""
+        window, t1 = self.agent.cfg.get("context_window"), data.get("tokens_after_est")
+        if window and t1 is not None and self.context_level() is not None:
+            self.context_estimate = (min(1.0, t1 / window), self.agent.meta.get("last_context_tokens"))
 
     @property
     def style(self) -> Any:
@@ -1718,8 +1683,6 @@ class Interactive:
                 self.interrupt()
                 if self.worker:
                     self.worker.join(30)
-            self.wait_stage(cut=True)
-            self.release()
         if self.log is None:
             self.renderer.notice("Session saved · tenku -c resumes it here")
         return 0
@@ -1985,21 +1948,18 @@ class Interactive:
                 self.agent.save_transcript()
                 self.agent.save_meta()
             self._said = ""
-            self.wait_stage(cut=True)
             self.renderer.interrupted()
             self.return_pending()
             return False
         except SessionBusy as exc:
             ready.wait()
             self.agent.tools_gate = None
-            self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
             return False
         except Exception as exc:  # noqa: BLE001
             ready.wait()
             self.agent.tools_gate = None
-            self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
@@ -2008,7 +1968,6 @@ class Interactive:
         if self.snaps.disabled and not self.snap_warned:
             self.renderer.notice(self.snaps.disabled, "warn")
             self.snap_warned = True
-        self.wait_stage()                                 # a context edit just before the end plays out first
         self.renderer.settle()
         self.renderer.close_line()
         elapsed = time.time() - t0

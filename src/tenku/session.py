@@ -586,11 +586,10 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
         elif kind == "transcript_edit" and ev.get("viewed"):
             from tenku.ui import viewed_note
             out += [f"> ◉ The model viewed {viewed_note(ev['viewed'])}", ""]
-        elif kind == "transcript_edit":
-            who = "You edited" if ev.get("when") == "between turns" else "The model edited"
+        elif kind == "transcript_edit" and ev.get("when") == "between turns":
             from tenku.ui import edit_note
             note = edit_note({**ev, "before": ev.get("items_before"), "after": ev.get("items_after")})
-            out += [f"> ↺ {who} the context: {note}", ""]
+            out += [f"> ↺ You edited the context: {note}", ""]
         elif kind == "context_managed":
             from tenku.ui import freed_note
             out += [f"> ✂ Tenku freed context: {freed_note(ev)}", ""]

@@ -73,6 +73,6 @@ def test_an_interrupted_reasoning_step_keeps_its_title():
 def test_context_edit_notice_reports_the_size_change():
     buf = io.StringIO()
     r = ui.Renderer(Console(file=buf, force_terminal=False, width=120))
-    r("transcript_edit", {"when": "mid-turn", "before": 61, "after": 61, "bytes_before": 186_000, "bytes_after": 42_000,
-                          "tokens_before": 48_200, "tokens_after_est": 10_884})
-    assert " ◆ The model edited its own context · 48.2K → ≈10.9K tokens (-77%)" in buf.getvalue()
+    r("transcript_edit", {"when": "between turns", "before": 61, "after": 61, "bytes_before": 186_000,
+                          "bytes_after": 42_000, "tokens_before": 48_200, "tokens_after_est": 10_884})
+    assert " ◆ You edited the context · 48.2K → ≈10.9K tokens (-77%)" in buf.getvalue()
