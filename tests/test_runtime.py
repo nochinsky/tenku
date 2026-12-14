@@ -98,6 +98,7 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
             "it on the next turn.") in sent
     assert "editable context" not in sent and "how you use your context" not in sent
     assert "Tool: bash." in sent and "finish" not in sent
+    assert "go through each point of the task again and make sure every one is done" in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert "beyond what was asked cost time and are not wanted" in sent
     assert "cost so far" not in sent                                # local models only: there is no price to report

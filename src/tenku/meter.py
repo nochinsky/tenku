@@ -64,10 +64,6 @@ def shimmer(n: int, secs: float, p: dict[str, str], dark: bool) -> list[str]:
     return out
 
 
-def is_dark(p: dict[str, str]) -> bool:
-    return _oklch(p["text"])[0] > 0.6
-
-
 KINDS = ("line", "wide", "block")                     # a thin line; a longer thin line; a solid bar in 1/8 cells
 PARTS = " ▏▎▍▌▋▊▉█"
 

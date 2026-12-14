@@ -20,7 +20,6 @@ from typing import Any
 
 from tenku import session
 
-EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 MAX_TIMEOUT_S = 120.0
 

@@ -19,6 +19,8 @@ All notable changes to Tenku (and before it, Freehand) are recorded here. The fo
 - The model is told that each bash command starts in the session's folder, that the status line no longer has a
   cost, and to do what the task asks without extras beyond it. With Qwen4-35B-A3B on llama.cpp this about halved
   the time of open-ended tasks (no `cd` to the folder before every command, less polishing after the work is done).
+- Before saying it is done, the model is told to go through each point of the task again. In test runs the
+  tasks it failed were mostly ones where it had done all but one part of what was asked.
 
 ### Removed
 - The animation of the context bar when the model edited its context, and the line it left in the conversation.
