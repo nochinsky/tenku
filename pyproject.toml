@@ -9,7 +9,7 @@ name = "tenku"
 dynamic = ["version"]
 description = "A minimal coding agent for local models that leaves the decisions to the model."
 readme = "README.md"
-license = "LicenseRef-MITNC-1.0 AND MIT"
+license = "LicenseRef-Apache-2.0-NO-CLAUDE-1.0 AND MIT"
 license-files = ["LICENSE", "LICENSE-FREEHAND"]
 authors = [{ name = "nochinsky" }, { name = "Microsoft Corporation (original Freehand)" }]
 keywords = ["agent", "coding-agent", "llm", "cli", "local-llm", "llama.cpp", "vllm", "ollama"]

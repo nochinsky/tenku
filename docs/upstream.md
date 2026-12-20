@@ -2,7 +2,7 @@
 
 This repository, **Tenku**, is a personal fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand), branched at
 upstream commit **`bea8d8b`** (2026-12-03, version 0.1.0 plus fixes). Code from upstream keeps Microsoft's MIT
-license ([LICENSE-FREEHAND](../LICENSE-FREEHAND)) and this fork's changes are under MITNC-1.0 ([LICENSE](../LICENSE));
+license ([LICENSE-FREEHAND](../LICENSE-FREEHAND)) and this fork's changes are under Apache 2.0 + NO CLAUDE ([LICENSE](../LICENSE));
 the paper that describes the design is
 [arXiv 2612.02442](https://arxiv.org/abs/2612.02442).
 

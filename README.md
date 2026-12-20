@@ -105,7 +105,7 @@ agents: [AGENTS.md](AGENTS.md). Publishing a release: [docs/releasing.md](docs/r
 
 ## License
 
-Tenku's own changes are under [MITNC-1.0](LICENSE) (MIT + NO CLAUDE): MIT terms for everyone except Anthropic.
+Tenku's own changes are under [Apache 2.0 + NO CLAUDE](LICENSE): Apache 2.0 terms for everyone except Anthropic.
 Tenku is a fork of Microsoft's [Freehand](https://github.com/microsoft/FreeHand); the code that comes from it stays
 under Microsoft's MIT license, kept in [LICENSE-FREEHAND](LICENSE-FREEHAND). [docs/upstream.md](docs/upstream.md)
 records what changed and how to bring in fixes from it; this fork works with local models only. Not affiliated with
